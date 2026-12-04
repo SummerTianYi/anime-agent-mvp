@@ -179,7 +179,8 @@ class FactSupersessionEdges(unittest.TestCase):
                          ("用户最喜欢的歌手是林俊杰", "用户最喜欢的歌手其实是邓紫棋"),
                          ("用户最喜欢吃火锅", "用户最喜欢吃烧烤"), ("用户在腾讯公司上班", "用户在百度公司上班"),
                          ("用户喜欢的颜色是蓝色", "用户喜欢的颜色现在是红色"),
-                         ("用户的生日：5月1日", "用户的生日：6月2日")):
+                         ("用户的生日：5月1日", "用户的生日：6月2日"), ("用户喜欢没有糖的咖啡", "用户喜欢有糖的咖啡"),
+                         ("用户最喜欢的颜色是蓝色", "用户最喜欢的颜色已改为红色"), ("用户有驾照", "用户没有驾照")):
             with self.subTest(old=old, new=new):
                 store = MemoryStore(Path(tempfile.mkdtemp()))
                 self.addCleanup(store.connection.close)
@@ -190,14 +191,27 @@ class FactSupersessionEdges(unittest.TestCase):
     def test_compatible_items_with_a_verb_phrase_coexist(self):
         for old, new in (("用户喜欢听周杰伦的歌", "用户喜欢听林俊杰的歌"), ("用户喜欢看科幻电影", "用户喜欢看动画电影"),
                          ("用户喜欢玩原神", "用户喜欢玩塞尔达"), ("用户养了两只猫", "用户养了两只狗"),
-                         ("用户养了只猫", "用户养了只狗"), ("用户的公司是腾讯", "用户的公司在深圳"),
-                         ("用户的名字是小明", "用户的名字很好听")):
+                         ("用户养了只猫", "用户养了只狗"), ("用户喜欢90年代的老歌", "用户喜欢2000年代的老歌"),
+                         ("用户会说英语", "用户会说日语"), ("用户有一个哥哥", "用户有一个姐姐")):
             with self.subTest(old=old, new=new):
                 store = MemoryStore(Path(tempfile.mkdtemp()))
                 self.addCleanup(store.connection.close)
                 store.add_fact(old, scope="global", status="confirmed")
                 store.add_fact(new, scope="global", status="confirmed")
                 self.assertEqual(len(store.recall_facts()), 2)
+
+    def test_updates_the_old_rule_made_still_supersede(self):
+        # Third review: no pair the original Dice rule superseded may stop superseding.
+        for old, new in (("用户的爱人在腾讯公司上班", "用户的爱人在百度公司上班"),
+                         ("用户有一份工作在腾讯", "用户有一份工作在百度"),
+                         ("用户的生日是5月3日", "用户的生日在5月4日"),
+                         ("用户住在北京", "用户住在上海")):
+            with self.subTest(old=old, new=new):
+                store = MemoryStore(Path(tempfile.mkdtemp()))
+                self.addCleanup(store.connection.close)
+                store.add_fact(old, scope="global", status="confirmed")
+                store.add_fact(new, scope="global", status="confirmed")
+                self.assertEqual(store.recall_facts(), [new])
 
     def test_count_change_supersedes(self):
         self.assertEqual(self._recall("用户养了一只猫", "用户养了两只猫"), ["用户养了两只猫"])

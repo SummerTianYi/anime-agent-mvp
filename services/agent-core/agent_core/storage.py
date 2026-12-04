@@ -39,24 +39,29 @@ def _pending_recallable(content: str) -> bool:
 # Markers inside ordinary words (认为, 总是, 叫醒) are not attribute boundaries.
 _FACT_SLOT = re.compile(r"^(.+?)(?:改为|改成|变成了?|变为|(?<![认因作成])为|(?<![总但只于还就])是|叫(?!醒)|[:：])(.+)$")
 # Adverbs a correction adds without changing the attribute ("其实是", "现在是").
-_FACT_FILLER = re.compile(r"其实|现在|目前|如今|已经")
-_FACT_NEGATION = re.compile(r"不再|不|没有|没")
-# A shared prefix containing one of these verbs lists values that can all
-# hold at once ("喜欢听周杰伦" / "喜欢听林俊杰", "养了两只猫" / "养了两只狗");
-# "最喜欢" and the like make it single-valued again.
-_MULTI_VALUED = re.compile(r"喜欢|爱|养|有|会|讨厌|害怕|想去|去过|看过|听过|吃过|玩过|认为|觉得")
+_FACT_FILLER = re.compile(r"其实|现在|目前|如今|已经|已")
+# Compared with these removed, "有驾照" equals "没有驾照" and "有糖" equals "没有糖".
+_FACT_NEGATION = re.compile(r"不再|不|没有|没|有")
+# Values directly after one of these verbs can all hold at once ("用户喜欢猫" /
+# "用户喜欢狗", "养了两只猫" / "养了两只狗"), so the shared prefix must END in
+# the verb phrase; "爱人在" or "有一份工作在" do not count. "最喜欢" and the like
+# make the slot single-valued again.
+_COUNT = r"(?:[0-9一二两三四五六七八九十几]*[只条个本首部])?"
+_MULTI_VALUED = re.compile(
+    rf"(?:(?:喜欢|爱|讨厌|害怕)(?:听|看|玩|吃|喝|去|用)?|想去|去过|看过|听过|吃过|玩过|认为|觉得|会说|会|养了?|有){_COUNT}$")
 _SINGLE_VALUED = re.compile(r"最(?:喜欢|爱|讨厌|害怕|想)")
-_QUANTITY = re.compile(r"[0-9一二两三四五六七八九十几]")
+# A changed count ("一只猫" -> "两只猫") needs a measure word after the number,
+# so titles such as 七里香 or 90年代 are not read as counts.
+_COUNTED = re.compile(r"[0-9一二两三四五六七八九十几]+[只条个本首部岁次辆套]")
 
 
 def _supersedes(new: str, old: str) -> bool:
     """Whether a newly confirmed fact replaces an older confirmed one.
 
-    Replaced: exact duplicates, a negation of the same statement, a new value
-    for the same "<attribute>是<value>" slot, a changed count, and other
-    near-identical wording (the original bigram-Dice rule). Kept side by side:
-    different attributes, a slot fact next to a non-slot fact, and further
-    items of a multi-valued preference ("用户喜欢猫" / "用户喜欢狗")."""
+    Starts from the original bigram-Dice rule (similar wording supersedes) and
+    only adds: exact duplicates, negations of the same statement and changed
+    counts supersede; facts naming different "<attribute>是<value>" attributes,
+    or further items of a multi-valued preference, are kept side by side."""
     if new == old:
         return True
     a, b = _FACT_FILLER.sub("", new), _FACT_FILLER.sub("", old)
@@ -65,10 +70,10 @@ def _supersedes(new: str, old: str) -> bool:
     if _fact_similarity(a, b) < FACT_SUPERSEDE_SIMILARITY:
         return False
     slot_a, slot_b = _FACT_SLOT.match(a), _FACT_SLOT.match(b)
-    if slot_a or slot_b:
-        return bool(slot_a and slot_b and slot_a.group(1) == slot_b.group(1))
+    if slot_a and slot_b:
+        return slot_a.group(1) == slot_b.group(1)
     shared = os.path.commonprefix([a, b])
-    if _QUANTITY.match(a[len(shared):]) and _QUANTITY.match(b[len(shared):]):
+    if _COUNTED.match(a[len(shared):]) and _COUNTED.match(b[len(shared):]):
         return True
     return not (_MULTI_VALUED.search(shared) and not _SINGLE_VALUED.search(shared))
 
