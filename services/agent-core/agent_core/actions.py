@@ -52,7 +52,11 @@ def decision(text):
     if re.search(r"改成|改为|改发|换成|改一下", normalized):
         return "edit"
     affirmative = re.sub(r"[\s。！!，,；;]", "", text).lower()
-    if re.fullmatch(r"(?:确认|同意|可以|执行吧|好的|去吧|ok|yes|确认执行|同意执行)(?:第[1-9一二三四五六七八九][项个])?", affirmative):
+    # Whole-message only: short natural replies to a shown ticket ("好", "行",
+    # "发吧", "嗯可以"). Anything longer or questioning stays "other".
+    if re.fullmatch(r"(?:嗯+|那)?(?:确认|确定|同意|可以|好|好的|行|没问题|执行|去|发|发送|写|写入|ok|yes"
+                    r"|确认执行|同意执行|确认发送|确认写入)(?:吧|的|啊|呀)?(?:第[1-9一二三四五六七八九][项个])?",
+                    affirmative):
         return "approve"
     return "other"
 

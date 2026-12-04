@@ -23,6 +23,12 @@ class ActionsTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(decision(text),"approve",text)
         self.assertEqual(decision("确认"),"approve")
 
+    async def test_short_natural_confirmations_approve(self):
+        for text in ("好", "行", "确定", "嗯，可以", "可以的", "没问题", "发吧", "确认发送", "确认写入", "执行"):
+            self.assertEqual(decision(text), "approve", text)
+        for text in ("好的，不要发", "行不行", "好像不对", "发吧但是改成B", "确定吗", "嗯？", "可以不发吗"):
+            self.assertNotEqual(decision(text), "approve", text)
+
     async def test_literal_payload_is_not_a_permission_decision(self):
         for text in ('把 /tmp/reject.txt 写成：不要执行样本。',
                      '请发送邮件，正文：取消订单。',
