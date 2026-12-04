@@ -54,9 +54,12 @@ def decision(text):
     affirmative = re.sub(r"[\s。！!，,；;]", "", text).lower()
     # Whole-message only: short natural replies to a shown ticket ("好", "行",
     # "发吧", "嗯可以"). Anything longer or questioning stays "other".
-    if re.fullmatch(r"(?:嗯+|那)?(?:确认|确定|同意|可以|好|好的|行|没问题|执行|去|发|发送|写|写入|ok|yes"
-                    r"|确认执行|同意执行|确认发送|确认写入)(?:吧|的|啊|呀)?(?:第[1-9一二三四五六七八九][项个])?",
-                    affirmative):
+    if re.fullmatch(r"(?:嗯+|那)?(?:确认|确认吧|确定|同意|可以|可以的|好|好的|好吧|行|行吧|没问题|执行|执行吧"
+                    r"|去吧|发吧|发送吧|写吧|确认执行|同意执行|确认发送|确认写入|ok|yes)", affirmative):
+        return "approve"
+    # A numbered choice only in the one form main._try_public_input parses;
+    # any other "…第N项" would fall back to the first shown ticket.
+    if re.fullmatch(r"(?:确认|同意)(?:执行)?第[1-9一二三四五六七八九][项个]", affirmative):
         return "approve"
     return "other"
 
