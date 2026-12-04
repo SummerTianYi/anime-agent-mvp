@@ -1510,9 +1510,6 @@ EFFORT_LEVELS: dict[str, dict[str, Any]] = {
     "deep": {"label":"大展身手", "investment":"高", "max_steps":9, "max_calls":18},
 }
 DEFAULT_EFFORT = "deep"
-# No reasoning_effort/thinking parameter is certified for this gateway yet.
-# Empty provider controls are explicit rather than pretending a style prompt controls inference.
-MODEL_REASONING_CONTROLS = {"Deepseek-v4-flash": {}, "GLM-5.2": {}}
 EFFORT_PROMPT_NOTES = {
     key: f"【本轮投入：{value['label']}｜{value['investment']}投入】"
          f"至多{value['max_steps']}轮工具往返、{value['max_calls']}次工具调用。"

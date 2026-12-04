@@ -27,7 +27,6 @@ def default_wake_keywords_file() -> Path:
 # 事件表实证 whisper 把"天依"转写成"天忆"(x2) 和"便宜"(x2)，故 S1 增加 pian 系、
 # S2 增加 yi 系常见变体；打招呼词改为可选（KWS 已先行把关，确认关只验名字）。
 WAKE_NAME_PATTERN = re.compile(r"[天填添田甜便片偏篇][^A-Za-z0-9]{0,2}[依一衣仪伊怡忆亦易益艺议翼宜]")
-WAKE_GREETING_PATTERN = re.compile(r"嗨|嘿|哎|哈喽|hello", re.IGNORECASE)
 # Codex: observed KWS-positive Whisper-small outputs from synthetic speech.
 # Keep this alias greeting-required and whole-utterance-only: adding 前 to the
 # general name pool would incorrectly admit ordinary phrases such as 前一天.
