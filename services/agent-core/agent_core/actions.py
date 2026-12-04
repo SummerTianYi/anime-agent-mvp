@@ -26,6 +26,10 @@ def args_hash(tool, arguments):
     return hashlib.sha256(canonical([tool, normalized]).encode()).hexdigest()
 
 
+# "确认第2项" / "同意执行第二个": the only numbered approval the picker understands.
+NUMBERED_APPROVAL = re.compile(r"(?:确认|同意)(?:执行)?第([1-9一二三四五六七八九])[项个][。！! ]*")
+
+
 def decision(text):
     # Quoted/code literals and an explicitly delimited write/mail payload are
     # task data, not permission instructions. This classifier never grants
@@ -51,15 +55,16 @@ def decision(text):
         return "edit" if re.search(r"改成|改为|改发|换成|重新|改一下", normalized) else "decline"
     if re.search(r"改成|改为|改发|换成|改一下", normalized):
         return "edit"
+    # A numbered choice counts only in the exact form main._try_public_input
+    # parses (same regex, same raw text); any other "…第N项" would otherwise
+    # fall back to the first shown ticket.
+    if re.search(r"第[1-9一二三四五六七八九][项个]", text):
+        return "approve" if NUMBERED_APPROVAL.fullmatch(text.strip()) else "other"
     affirmative = re.sub(r"[\s。！!，,；;]", "", text).lower()
     # Whole-message only: short natural replies to a shown ticket ("好", "行",
     # "发吧", "嗯可以"). Anything longer or questioning stays "other".
     if re.fullmatch(r"(?:嗯+|那)?(?:确认|确认吧|确定|同意|可以|可以的|好|好的|好吧|行|行吧|没问题|执行|执行吧"
                     r"|去吧|发吧|发送吧|写吧|确认执行|同意执行|确认发送|确认写入|ok|yes)", affirmative):
-        return "approve"
-    # A numbered choice only in the one form main._try_public_input parses;
-    # any other "…第N项" would fall back to the first shown ticket.
-    if re.fullmatch(r"(?:确认|同意)(?:执行)?第[1-9一二三四五六七八九][项个]", affirmative):
         return "approve"
     return "other"
 

@@ -49,7 +49,7 @@ from .speech import SpeechClient, SpeechManager, SpeechUnavailable, speech_setti
 from .speech_cache import pin_farewell, wav_info
 from .storage import MemoryStore, default_data_dir
 from .voice_text import normalize_voice_text
-from .actions import ActionLedger, decision as confirmation_decision
+from .actions import NUMBERED_APPROVAL, ActionLedger, decision as confirmation_decision
 from .result_pages import ResultPages, SCHEMA as RESULT_PAGE_SCHEMA
 from .stt_input import CaptureState, simplify_transcript
 from .memory_retrieval import retrieve_task_memories
@@ -1660,7 +1660,7 @@ async def _try_public_input(text, request_id, session, confirmation):
     displayed = _shown_confirmations.get(session, [])
     numbered = False
     if intent == "approve":
-        number = re.fullmatch(r"(?:确认|同意)(?:执行)?第([1-9一二三四五六七八九])[项个][。！! ]*", text.strip())
+        number = NUMBERED_APPROVAL.fullmatch(text.strip())
         if number:
             numbered = True
             digit = number[1]
