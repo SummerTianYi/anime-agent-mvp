@@ -131,6 +131,18 @@ class NumberedApprovalSelection(unittest.IsolatedAsyncioTestCase):
     async def test_haode_numbered_runs_nothing(self):
         self.assertEqual(await self._run("好的第2项"), (False, False))
 
+    async def test_numbered_with_comma_runs_nothing(self):
+        self.assertEqual(await self._run("确认，第2项"), (False, False))
+
+    async def test_numbered_with_space_runs_nothing(self):
+        self.assertEqual(await self._run("确认 第2项"), (False, False))
+
+    async def test_numbered_with_trailing_comma_runs_nothing(self):
+        self.assertEqual(await self._run("确认第2项，"), (False, False))
+
+    async def test_numbered_with_trailing_stop_picks_it(self):
+        self.assertEqual(await self._run("确认第二项。"), (False, True))
+
     async def test_xing_numbered_runs_nothing(self):
         self.assertEqual(await self._run("行第二个"), (False, False))
 
@@ -174,6 +186,21 @@ class FactSupersessionEdges(unittest.TestCase):
                 store.add_fact(old, scope="global", status="confirmed")
                 store.add_fact(new, scope="global", status="confirmed")
                 self.assertEqual(store.recall_facts(), [new])
+
+    def test_compatible_items_with_a_verb_phrase_coexist(self):
+        for old, new in (("用户喜欢听周杰伦的歌", "用户喜欢听林俊杰的歌"), ("用户喜欢看科幻电影", "用户喜欢看动画电影"),
+                         ("用户喜欢玩原神", "用户喜欢玩塞尔达"), ("用户养了两只猫", "用户养了两只狗"),
+                         ("用户养了只猫", "用户养了只狗"), ("用户的公司是腾讯", "用户的公司在深圳"),
+                         ("用户的名字是小明", "用户的名字很好听")):
+            with self.subTest(old=old, new=new):
+                store = MemoryStore(Path(tempfile.mkdtemp()))
+                self.addCleanup(store.connection.close)
+                store.add_fact(old, scope="global", status="confirmed")
+                store.add_fact(new, scope="global", status="confirmed")
+                self.assertEqual(len(store.recall_facts()), 2)
+
+    def test_count_change_supersedes(self):
+        self.assertEqual(self._recall("用户养了一只猫", "用户养了两只猫"), ["用户养了两只猫"])
 
     def test_word_internal_markers_are_not_attributes(self):
         self.assertEqual(len(self._recall("用户认为猫很可爱", "用户认为狗很可爱")), 2)

@@ -41,19 +41,22 @@ _FACT_SLOT = re.compile(r"^(.+?)(?:改为|改成|变成了?|变为|(?<![认因�
 # Adverbs a correction adds without changing the attribute ("其实是", "现在是").
 _FACT_FILLER = re.compile(r"其实|现在|目前|如今|已经")
 _FACT_NEGATION = re.compile(r"不再|不|没有|没")
-# A shared prefix ending in one of these lists values that can all hold at
-# once ("喜欢猫" and "喜欢狗"); "最" makes the slot single-valued again.
-_MULTI_VALUED = re.compile(r"(?:喜欢|爱|爱吃|爱喝|喜欢吃|喜欢喝|养了?(?:一只|一条)?|有|会|讨厌|害怕"
-                           r"|想去|去过|看过|听过|吃过|玩过|认为|觉得)$")
+# A shared prefix containing one of these verbs lists values that can all
+# hold at once ("喜欢听周杰伦" / "喜欢听林俊杰", "养了两只猫" / "养了两只狗");
+# "最喜欢" and the like make it single-valued again.
+_MULTI_VALUED = re.compile(r"喜欢|爱|养|有|会|讨厌|害怕|想去|去过|看过|听过|吃过|玩过|认为|觉得")
+_SINGLE_VALUED = re.compile(r"最(?:喜欢|爱|讨厌|害怕|想)")
+_QUANTITY = re.compile(r"[0-9一二两三四五六七八九十几]")
 
 
 def _supersedes(new: str, old: str) -> bool:
     """Whether a newly confirmed fact replaces an older confirmed one.
 
-    Replaced: exact duplicates, a negation of the same statement, and a new
-    value for the same attribute. Kept side by side: different attributes and
-    additional items of a multi-valued preference ("用户喜欢猫" / "用户喜欢狗").
-    Anything else falls back to the original bigram-Dice rule."""
+    Replaced: exact duplicates, a negation of the same statement, a new value
+    for the same "<attribute>是<value>" slot, a changed count, and other
+    near-identical wording (the original bigram-Dice rule). Kept side by side:
+    different attributes, a slot fact next to a non-slot fact, and further
+    items of a multi-valued preference ("用户喜欢猫" / "用户喜欢狗")."""
     if new == old:
         return True
     a, b = _FACT_FILLER.sub("", new), _FACT_FILLER.sub("", old)
@@ -62,12 +65,12 @@ def _supersedes(new: str, old: str) -> bool:
     if _fact_similarity(a, b) < FACT_SUPERSEDE_SIMILARITY:
         return False
     slot_a, slot_b = _FACT_SLOT.match(a), _FACT_SLOT.match(b)
-    if slot_a and slot_b:
-        return slot_a.group(1) == slot_b.group(1)
     if slot_a or slot_b:
-        return True
+        return bool(slot_a and slot_b and slot_a.group(1) == slot_b.group(1))
     shared = os.path.commonprefix([a, b])
-    return not (_MULTI_VALUED.search(shared) and "最" not in shared)
+    if _QUANTITY.match(a[len(shared):]) and _QUANTITY.match(b[len(shared):]):
+        return True
+    return not (_MULTI_VALUED.search(shared) and not _SINGLE_VALUED.search(shared))
 
 
 def _fact_similarity(a: str, b: str) -> float:
