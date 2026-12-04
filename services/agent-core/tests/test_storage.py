@@ -208,6 +208,30 @@ class FactSupersessionTests(StorageTestCase):
         self.assertEqual(rows[second], "confirmed")
         self.assertEqual(store.recall_facts(), ["用户最喜欢的歌手是邓紫棋"])
 
+    def test_similar_but_compatible_facts_coexist(self) -> None:
+        store = self.make_store()
+        store.add_fact("用户喜欢狗", scope="global", status="confirmed")
+        store.add_fact("用户喜欢猫", scope="global", status="confirmed")
+        self.assertEqual(sorted(store.recall_facts()), sorted(["用户喜欢猫", "用户喜欢狗"]))
+
+    def test_same_attribute_new_value_supersedes(self) -> None:
+        store = self.make_store()
+        store.add_fact("用户喜欢的颜色是蓝色", scope="global", status="confirmed")
+        store.add_fact("用户喜欢的颜色是红色", scope="global", status="confirmed")
+        self.assertEqual(store.recall_facts(), ["用户喜欢的颜色是红色"])
+
+    def test_different_attributes_do_not_supersede(self) -> None:
+        store = self.make_store()
+        store.add_fact("用户最喜欢的歌手是林俊杰", scope="global", status="confirmed")
+        store.add_fact("用户最喜欢的歌曲是江南", scope="global", status="confirmed")
+        self.assertEqual(len(store.recall_facts()), 2)
+
+    def test_exact_duplicate_keeps_one(self) -> None:
+        store = self.make_store()
+        store.add_fact("用户喜欢猫", scope="global", status="confirmed")
+        store.add_fact("用户喜欢猫", scope="global", status="confirmed")
+        self.assertEqual(store.recall_facts(), ["用户喜欢猫"])
+
     def test_unrelated_confirmed_facts_coexist(self) -> None:
         store = self.make_store()
         store.add_fact("用户最喜欢的歌手是林俊杰", scope="global", status="confirmed")

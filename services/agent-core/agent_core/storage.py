@@ -18,8 +18,8 @@ def default_data_dir() -> Path:
     return Path("data")
 
 
-# zcode (2026-09-07): above this bigram-Dice similarity a new confirmed fact
-# is treated as an update of the old one, which then becomes 'superseded'.
+# zcode (2026-09-07): above this bigram-Dice similarity a new confirmed fact for
+# the same attribute is treated as an update; the old one becomes 'superseded'.
 FACT_SUPERSEDE_SIMILARITY = 0.55
 
 # Pending facts are injected tagged so life events stay reachable before the
@@ -33,6 +33,23 @@ def _pending_recallable(content: str) -> bool:
     if any(marker in content for marker in _PENDING_SENSITIVE_MARKERS):
         return False
     return _SENSITIVE_DIGIT_RUN.search(content) is None
+
+
+# "<attribute>是<value>": the attribute is what a newer fact may overwrite.
+_FACT_SLOT = re.compile(r"^(.+?)(?:改为|改成|是|为|叫)(.+)$")
+
+
+def _supersedes(new: str, old: str) -> bool:
+    """A newer fact replaces an older one only if it is an exact duplicate or
+    gives a new value for the same attribute. Near-identical wording alone is
+    not enough: "用户喜欢猫" and "用户喜欢狗" are both true."""
+    if new == old:
+        return True
+    new_slot, old_slot = _FACT_SLOT.match(new), _FACT_SLOT.match(old)
+    return bool(
+        new_slot and old_slot and new_slot.group(1) == old_slot.group(1)
+        and _fact_similarity(new, old) >= FACT_SUPERSEDE_SIMILARITY
+    )
 
 
 def _fact_similarity(a: str, b: str) -> float:
@@ -295,7 +312,7 @@ class MemoryStore:
                 (fact_id, *same_scope[1]),
             ).fetchall()
             for row in rows:
-                if _fact_similarity(content, str(row["content"])) >= FACT_SUPERSEDE_SIMILARITY:
+                if _supersedes(content, str(row["content"])):
                     self.connection.execute(
                         "UPDATE facts SET status = 'superseded' WHERE fact_id = ?",
                         (row["fact_id"],),
