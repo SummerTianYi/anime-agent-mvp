@@ -217,20 +217,24 @@ def _write_roots() -> list[Path]:
     return [Path(item) for item in (part.strip() for part in configured.split(os.pathsep)) if item]
 
 
+def inside_write_roots(raw: Any, roots: list[Path]) -> bool:
+    """Writes are checked on the physical path only. Unlike reads, the lexical
+    path is not enough: a junction inside a write root may point anywhere."""
+    path = Path(os.path.expandvars(os.path.expanduser(str(raw or ""))))
+    return _inside_allowed_roots(os.path.normcase(str(path.resolve())), roots)
+
+
 def _resolve_write_path(raw: Any) -> Path:
     text = str(raw or "").strip().strip('"')
     if not text:
         raise ValueError("路径为空")
-    expanded = os.path.expandvars(os.path.expanduser(text))
-    path = Path(expanded)
+    path = Path(os.path.expandvars(os.path.expanduser(text)))
     if not path.is_absolute():
         raise ValueError("必须是绝对路径")
     roots = _write_roots()
     if not roots:
         raise ValueError("写入功能未启用（未配置 ANIME_AGENT_WRITE_ROOTS）")
-    lexical = os.path.normcase(os.path.normpath(str(path)))
-    resolved = os.path.normcase(str(path.resolve()))
-    if not (_inside_allowed_roots(lexical, roots) or _inside_allowed_roots(resolved, roots)):
+    if not inside_write_roots(text, roots):
         raise ValueError("路径超出允许写入范围")
     return path.resolve()
 

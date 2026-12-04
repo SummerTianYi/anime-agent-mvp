@@ -76,5 +76,41 @@ class WriteBoundaryTests(unittest.TestCase):
         self.assertFalse(result["ok"])
 
 
+@unittest.skipUnless(sys.platform == "win32", "directory junctions are Windows-only")
+class WriteJunctionEscapeTests(unittest.TestCase):
+    """A junction inside the write root must not carry writes outside it."""
+
+    def setUp(self):
+        import _winapi
+
+        root = tempfile.TemporaryDirectory()
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.addCleanup(root.cleanup)
+        self.root, self.outside = Path(root.name), Path(outside.name)
+        self.link = self.root / "link"
+        _winapi.CreateJunction(str(self.outside), str(self.link))
+        self.addCleanup(os.rmdir, self.link)
+        patcher = mock.patch.dict(os.environ, {"ANIME_AGENT_WRITE_ROOTS": str(self.root)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_write_through_junction_denied(self):
+        result = write_file(str(self.link / "escape.txt"), "x")
+        self.assertFalse(result["ok"], result)
+        self.assertFalse((self.outside / "escape.txt").exists())
+
+    def test_permission_engine_denies_junction_escape(self):
+        from agent_core.permissions import ActionRequest, PermissionEngine
+
+        decision = PermissionEngine().evaluate(ActionRequest(
+            tool="write_file", arguments={"path": str(self.link / "escape.txt"), "content": "x"},
+            origin="agent", session_id=1))
+        self.assertEqual((decision.kind, decision.rule_id), ("deny", "write-roots"))
+
+    def test_plain_path_inside_root_still_allowed(self):
+        self.assertTrue(write_file(str(self.root / "ok.txt"), "x")["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,6 @@ allow-list roots check inside tools.py is the real boundary for those).
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from . import public_search
 
@@ -178,25 +177,12 @@ class PermissionEngine:
             # write scope is known here: an outside-roots write is denied
             # outright instead of wasting a user confirmation on it. Only
             # path-like keys are checked against the write roots.
-            from .tools import _write_roots
-            from pathlib import Path as _P
+            from .tools import _write_roots, inside_write_roots
             roots = _write_roots()
             if not roots:
                 return PolicyDecision(DENY, "write-disabled", "写入功能未启用")
             for key_path, value, is_path_key in _iter_strings(request.arguments):
-                if not is_path_key:
-                    continue
-                candidate = _P(os.path.expandvars(os.path.expanduser(str(value or ""))))
-                lexical = os.path.normcase(os.path.normpath(str(candidate)))
-                resolved = os.path.normcase(str(candidate.resolve()))
-                inside = any(
-                    lexical.startswith(os.path.normcase(str(r.resolve())) + os.sep)
-                    or lexical == os.path.normcase(str(r.resolve()))
-                    or resolved.startswith(os.path.normcase(str(r.resolve())) + os.sep)
-                    or resolved == os.path.normcase(str(r.resolve()))
-                    for r in roots
-                )
-                if not inside:
+                if is_path_key and not inside_write_roots(value, roots):
                     return PolicyDecision(
                         DENY, "write-roots", f"参数 {key_path} 不在允许写入的目录内"
                     )
