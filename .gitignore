@@ -29,6 +29,8 @@ apps/avatar-runtime/*.png
 apps/avatar-runtime/*.png.import
 apps/avatar-runtime/.godot/
 apps/avatar-runtime/*.uid
+# UI 2.0 prototype art (禾念 illustrations, effort stickers): local only
+docs/design/companion-ui-v2/assets/
 
 # Local wake-word model files
 services/agent-core/models/

@@ -329,3 +329,13 @@ Codex 通过官模开放手掌平面推导肘部参考铰链，将肩部完整�
 - `_shown_confirmations` 保持 main 的列表形状（编号选择器依赖它）。
 - 补回 `docs/assessments/companion-v1.2/PROTECTED_CONTRACTS.json`（取自 45998dc，与合并后代码算出的契约逐字节一致）；`test_anthropic_provider` 过时的"畸形参数变空对象"断言改为断言拒收。
 - 测试基线 617 项全部通过；`.env.example` 补登记 `ANIME_AGENT_SPEECH_LOOKAHEAD`。
+
+### 桌宠界面 2.0（2026-12-09）
+
+- 依据用户认可的 `docs/design/companion-ui-v2/index.html` 原型，把界面改成跟着她走的桌宠形态，用 Godot 原生控件重写 `apps/avatar-runtime/interaction_ui.gd`，新增主题与控件层 `ui_kit.gd`。三套主题取自用户给的三张插画（晴空/星夜/童话夜）。
+- 贴身层：点她弹出的四项菜单、她身侧可左右翻转的聊天框、头顶字幕、脚边状态小标签、思考中的星星提示。手帐和设置改成可拖动的独立小窗，不再占住桌面点击区。
+- 思考强度改成输入框下的小药丸加三档弹层（碎碎念/帮帮忙/大展身手 = 低/中/高，沿用原有三张贴纸，标出真实轮数/工具预算），删除不再使用的 `effort_slider.gd`。
+- 新增「动手前确认卡」，读 `permission.pending`：单项发 `确认`/`取消`，多项按 Core 的 `NUMBERED_APPROVAL` 发 `确认第N项`（多张票时裸「确认」不绑定任何一项）。离线时不假装已回答；工具原名和参数只在开发者模式显示。
+- 设置持久化到 `user://ui_prefs.cfg`，测试与截图用 `ANIME_AGENT_UI_PREFS` 指向临时文件。可设主题、按时间换主题、字号 100–150%、闪光、字幕、状态标签、默认思考强度、开发者模式。手帐「我们的日子」只放真实数据：天依生日与最早留存对话。
+- `runtime.gd` 只加有 `has_method` 守卫的挂钩：`permission.pending`、agent 状态、Core 连接状态、语音分段字幕、按面板宽度判定朝向，告别时关闭小窗。Core 与 WebSocket 协议不变。
+- 测试：重写 `verify_effort_ui.gd`，新增 `verify_companion_ui.gd`，`capture_tool_activity.gd` 改为三主题预览截图。四个原有 UI 守卫隔离界面偏好文件。原型插画目录加入 `.gitignore`，只留本地。

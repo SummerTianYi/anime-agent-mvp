@@ -300,6 +300,8 @@ func request_exit() -> void:
 	# Keep the socket alive during farewell, but accept no more character commands.
 	if interaction_ui != null:
 		interaction_ui.hide_all()
+		if interaction_ui.has_method("close_windows"):
+			interaction_ui.close_windows()
 		interaction_ui.process_mode = Node.PROCESS_MODE_DISABLED
 	if speech_player != null:
 		speech_player.stop()
@@ -790,6 +792,9 @@ func _handle_core_event(payload: Dictionary) -> void:
 				interaction_ui.on_voice_hint(str(payload.get("message", "")))
 		"permission.pending":
 			pending_confirmations[int(payload.get("conversationId", -1))] = payload.get("actions", [])
+			if interaction_ui != null and interaction_ui.has_method("on_permission_pending"):
+				var pending_actions: Variant = payload.get("actions", [])
+				interaction_ui.on_permission_pending(int(payload.get("conversationId", -1)), pending_actions if pending_actions is Array else [])
 		"avatar.command":
 			var command := str(payload.get("event", ""))
 			var command_payload: Variant = payload.get("payload", {})
@@ -815,6 +820,8 @@ func _set_agent_state(next_state: String) -> void:
 		if (not authored_motion_active and action_name == "idle") or authored_motion_name == default_idle_motion:
 			_play_authored_motion(&"think")
 	print("GODOT_AVATAR_AGENT_STATE", agent_state)
+	if interaction_ui != null and interaction_ui.has_method("on_agent_state"):
+		interaction_ui.on_agent_state(agent_state)
 	# Speaking and TTS-ready transitions can arrive in the same frame as a
 	# reply smile. Retain the remaining timed morph, without restarting it.
 	var smile_time := 0.0
@@ -1962,8 +1969,11 @@ func _sync_interaction_ui_origin() -> void:
 	var canvas_origin := desired_origin.clamp(Vector2.ZERO, maximum_origin)
 	interaction_ui.set_canvas_origin(canvas_origin)
 	if interaction_ui.has_method("set_side_panel_direction"):
-		var right_panel_end := canvas_origin.x + 438.0 + 24.0 + 225.0
-		var left_panel_start := canvas_origin.x + 122.0 - 24.0 - 225.0
+		var panel_width := 225.0
+		if interaction_ui.has_method("get_side_panel_width"):
+			panel_width = float(interaction_ui.get_side_panel_width())
+		var right_panel_end := canvas_origin.x + 438.0 + 24.0 + panel_width
+		var left_panel_start := canvas_origin.x + 122.0 - 24.0 - panel_width
 		var place_right := right_panel_end <= viewport_size.x - 8.0
 		if not place_right and left_panel_start < 8.0:
 			place_right = avatar_screen_center.x <= viewport_size.x * 0.5
@@ -2075,6 +2085,8 @@ func _create_hud() -> void:
 
 
 func _update_hud() -> void:
+	if interaction_ui != null and interaction_ui.has_method("on_core_status"):
+		interaction_ui.on_core_status(core_connection_state)
 	if action_label == null:
 		return
 	var action_text: String = str({
@@ -2136,6 +2148,8 @@ func _handle_avatar_speak(payload: Dictionary) -> void:
 	speech_player.play()
 	if speech_player.playing:
 		speech_started_at_ms = roundi(Time.get_unix_time_from_system() * 1000.0)
+		if interaction_ui != null and interaction_ui.has_method("on_speech_part") and not farewell_exit.closing:
+			interaction_ui.on_speech_part(str(payload.get("text", "")), int(payload.get("durationMs", 0)))
 	else:
 		_finish_unplayable_farewell(utterance_id)
 

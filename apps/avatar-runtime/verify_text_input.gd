@@ -9,6 +9,10 @@ func _init() -> void:
 
 
 func _run() -> void:
+	# UI prefs live in user://, shared with the installed pet: use a throwaway file.
+	var prefs_path := OS.get_temp_dir().path_join("anime_agent_verify_ui_prefs.cfg")
+	DirAccess.remove_absolute(prefs_path)
+	OS.set_environment("ANIME_AGENT_UI_PREFS", prefs_path)
 	var scene := load("res://main.tscn") as PackedScene
 	if scene == null:
 		_fail("Unable to load main scene")
