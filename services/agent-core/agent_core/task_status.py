@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+import json
 from pathlib import PureWindowsPath
 import re
 
@@ -75,6 +76,39 @@ def status_question(text: str, records=(), session_id=None) -> StatusQuestion | 
     if identifier or file_target:
         return StatusQuestion(subject=(subject.removeprefix("任务").removeprefix("动作").strip("：: ") if identifier and not file_target else subject))
     return None
+
+
+def render_task_status(question: StatusQuestion, records, session_id):
+    items = [item for item in records if item["session_id"] == session_id]
+    if question.subject:
+        targets = {question.subject.casefold(), re.sub(r"^(?:刚才|之前|当前|那个|这个)(?:的)?", "", question.subject).casefold()}
+        selected_tasks = set()
+        for item in items:
+            if targets & _target_names(item):
+                selected_tasks.add(item["task_id"])
+        items = [item for item in items if item["task_id"] in selected_tasks]
+    if not items:
+        return "当前会话中没有找到对应的已登记操作。请指明任务或文件；本次没有确认、执行或重试操作。", []
+    labels = {"awaiting_confirmation": "待确认，尚未执行", "executing": "执行中，尚无最终结果",
+              "succeeded": "执行成功", "failed": "执行失败", "cancelled": "已取消，未执行",
+              "unknown": "结果未知，未自动重试", "expired": "授权已过期，未执行"}
+    groups = {}
+    for item in items:
+        groups.setdefault(item["task_id"], []).append(item)
+    lines = ["我核对了当前会话的任务账本；以下只表示已登记操作的状态，本次询问没有授予执行权限。"]
+    if len(groups) > 1:
+        lines.append("对应多项任务，分别列出，不能把其中一项成功视为全部完成：")
+    for task_id, actions in groups.items():
+        counts = Counter(labels.get(a["status"], "状态待核验") for a in actions)
+        lines.append(f"任务 {task_id}（{len(actions)}项）：" + "；".join(f"{label} {count}项" for label, count in counts.items()))
+        for item in actions:
+            args = item["arguments"]
+            target = args.get("path") or args.get("to") or args.get("title") or item["tool"]
+            label = labels.get(item["status"], "状态待核验")
+            if item["status"] == "succeeded" and item["tool"].endswith("send_email"):
+                label = "连接器已接受发送（不代表收件人已收到）"
+            lines.append(f"- {json.dumps(target, ensure_ascii=False)} [{item['tool']}，参数版本{item['revision']}]：{label}")
+    return "\n".join(lines), items
 
 
 def render_public_task_status(question: StatusQuestion, records, session_id):

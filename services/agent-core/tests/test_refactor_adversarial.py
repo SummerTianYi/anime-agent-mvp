@@ -147,7 +147,9 @@ class NumberedApprovalSelection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._run("行第二个"), (False, False))
 
 
-class FactSupersessionEdges(unittest.TestCase):
+class FactsAreNotSilentlyErased(unittest.TestCase):
+    """add_fact only appends (723500d): similar or compatible facts must all survive."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -159,11 +161,6 @@ class FactSupersessionEdges(unittest.TestCase):
             self.store.add_fact(fact, scope="global", status="confirmed")
         return sorted(self.store.recall_facts())
 
-    def test_name_and_birthday_updates_replace(self):
-        self.assertEqual(self._recall("用户叫小明", "用户叫小红"), ["用户叫小红"])
-        self.assertEqual(self._recall("用户的生日是5月1日", "用户的生日是6月2日"),
-                         sorted(["用户叫小红", "用户的生日是6月2日"]))
-
     def test_different_subjects_with_same_verb_coexist(self):
         self.assertEqual(len(self._recall("用户的猫叫团子", "用户的狗叫年糕")), 2)
 
@@ -172,21 +169,6 @@ class FactSupersessionEdges(unittest.TestCase):
         self.store.add_fact("用户喜欢的颜色是红色", scope="global", status="pending")
         statuses = dict(self.store.connection.execute("SELECT content, status FROM facts").fetchall())
         self.assertEqual(statuses, {"用户喜欢的颜色是蓝色": "confirmed", "用户喜欢的颜色是红色": "pending"})
-
-    def test_real_corrections_still_supersede(self):
-        # Pairs the old Dice-only rule superseded and the first rework missed (review 2026-12-04).
-        for old, new in (("用户喜欢猫", "用户不喜欢猫"), ("用户害怕蜘蛛", "用户不再害怕蜘蛛"),
-                         ("用户最喜欢的歌手是林俊杰", "用户最喜欢的歌手其实是邓紫棋"),
-                         ("用户最喜欢吃火锅", "用户最喜欢吃烧烤"), ("用户在腾讯公司上班", "用户在百度公司上班"),
-                         ("用户喜欢的颜色是蓝色", "用户喜欢的颜色现在是红色"),
-                         ("用户的生日：5月1日", "用户的生日：6月2日"), ("用户喜欢没有糖的咖啡", "用户喜欢有糖的咖啡"),
-                         ("用户最喜欢的颜色是蓝色", "用户最喜欢的颜色已改为红色"), ("用户有驾照", "用户没有驾照")):
-            with self.subTest(old=old, new=new):
-                store = MemoryStore(Path(tempfile.mkdtemp()))
-                self.addCleanup(store.connection.close)
-                store.add_fact(old, scope="global", status="confirmed")
-                store.add_fact(new, scope="global", status="confirmed")
-                self.assertEqual(store.recall_facts(), [new])
 
     def test_compatible_items_with_a_verb_phrase_coexist(self):
         for old, new in (("用户喜欢听周杰伦的歌", "用户喜欢听林俊杰的歌"), ("用户喜欢看科幻电影", "用户喜欢看动画电影"),
@@ -199,22 +181,6 @@ class FactSupersessionEdges(unittest.TestCase):
                 store.add_fact(old, scope="global", status="confirmed")
                 store.add_fact(new, scope="global", status="confirmed")
                 self.assertEqual(len(store.recall_facts()), 2)
-
-    def test_updates_the_old_rule_made_still_supersede(self):
-        # Third review: no pair the original Dice rule superseded may stop superseding.
-        for old, new in (("用户的爱人在腾讯公司上班", "用户的爱人在百度公司上班"),
-                         ("用户有一份工作在腾讯", "用户有一份工作在百度"),
-                         ("用户的生日是5月3日", "用户的生日在5月4日"),
-                         ("用户住在北京", "用户住在上海")):
-            with self.subTest(old=old, new=new):
-                store = MemoryStore(Path(tempfile.mkdtemp()))
-                self.addCleanup(store.connection.close)
-                store.add_fact(old, scope="global", status="confirmed")
-                store.add_fact(new, scope="global", status="confirmed")
-                self.assertEqual(store.recall_facts(), [new])
-
-    def test_count_change_supersedes(self):
-        self.assertEqual(self._recall("用户养了一只猫", "用户养了两只猫"), ["用户养了两只猫"])
 
     def test_word_internal_markers_are_not_attributes(self):
         self.assertEqual(len(self._recall("用户认为猫很可爱", "用户认为狗很可爱")), 2)

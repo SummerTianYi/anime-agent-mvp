@@ -199,14 +199,14 @@ if __name__ == "__main__":
 # zcode (2026-09-07): T2+ exam findings — facts need supersession on
 # contradiction, and pending facts must stay visible (tagged) to recall.
 class FactSupersessionTests(StorageTestCase):
-    def test_confirmed_contradiction_supersedes_old(self) -> None:
+
+    def test_contradiction_is_kept_until_explicitly_corrected(self) -> None:
+        # Since 723500d only correct_fact supersedes: similarity is not identity.
         store = self.make_store()
         first = store.add_fact("用户最喜欢的歌手是林俊杰", scope="global", status="confirmed")
         second = store.add_fact("用户最喜欢的歌手是邓紫棋", scope="global", status="confirmed")
         rows = {r["fact_id"]: r["status"] for r in store.connection.execute("SELECT fact_id, status FROM facts")}
-        self.assertEqual(rows[first], "superseded")
-        self.assertEqual(rows[second], "confirmed")
-        self.assertEqual(store.recall_facts(), ["用户最喜欢的歌手是邓紫棋"])
+        self.assertEqual(rows, {first: "confirmed", second: "confirmed"})
 
     def test_similar_but_compatible_facts_coexist(self) -> None:
         store = self.make_store()
@@ -214,23 +214,11 @@ class FactSupersessionTests(StorageTestCase):
         store.add_fact("用户喜欢猫", scope="global", status="confirmed")
         self.assertEqual(sorted(store.recall_facts()), sorted(["用户喜欢猫", "用户喜欢狗"]))
 
-    def test_same_attribute_new_value_supersedes(self) -> None:
-        store = self.make_store()
-        store.add_fact("用户喜欢的颜色是蓝色", scope="global", status="confirmed")
-        store.add_fact("用户喜欢的颜色是红色", scope="global", status="confirmed")
-        self.assertEqual(store.recall_facts(), ["用户喜欢的颜色是红色"])
-
     def test_different_attributes_do_not_supersede(self) -> None:
         store = self.make_store()
         store.add_fact("用户最喜欢的歌手是林俊杰", scope="global", status="confirmed")
         store.add_fact("用户最喜欢的歌曲是江南", scope="global", status="confirmed")
         self.assertEqual(len(store.recall_facts()), 2)
-
-    def test_exact_duplicate_keeps_one(self) -> None:
-        store = self.make_store()
-        store.add_fact("用户喜欢猫", scope="global", status="confirmed")
-        store.add_fact("用户喜欢猫", scope="global", status="confirmed")
-        self.assertEqual(store.recall_facts(), ["用户喜欢猫"])
 
     def test_unrelated_confirmed_facts_coexist(self) -> None:
         store = self.make_store()
