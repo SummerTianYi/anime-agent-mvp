@@ -42,6 +42,7 @@ Place the independently obtained and processed runtime file at `apps/avatar-runt
 | Avatar only | `pnpm avatar:dev` | Requires local GLB and a Godot candidate path recognized by the script |
 | Avatar compact fallback | `$env:ANIME_AGENT_CANVAS_MODE='compact'; pnpm avatar:dev` | Restores the legacy 560×760 movable OS window for diagnostics; normal product runs should leave this variable unset |
 | Model-look rollback | Set `ANIME_AGENT_MODEL_LOOK=1.1` in `.env`, then restart the Avatar | The one-click launcher restores the accepted 1.1 pixels; use `1.2` or remove the value for the current accepted look (`1.2-preview` remains a compatible legacy alias) |
+| Look 1.5 / natural motion rollback | Set `ANIME_AGENT_MODEL_LOOK=1.4` and/or `ANIME_AGENT_NATURAL_MOTION=0` in `.env`, then restart the Avatar | The two are independent; 1.4 also gets its original lights back, and `0` restores the previous motion playback |
 | Browser debug shell | `pnpm dev:desktop` | Vite at `127.0.0.1:1420` |
 | Tauri debug shell | `pnpm tauri:dev` | Optional; not the primary visible product |
 

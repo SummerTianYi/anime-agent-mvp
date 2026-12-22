@@ -24,7 +24,7 @@ func _run() -> void:
 		var surface: String = mesh.surface_get_name(index)
 		if surface not in ["fronthair", "backhair", "tail"]:
 			continue
-		var material: StandardMaterial3D = runtime.face_mesh.get_active_material(index)
+		var material: StandardMaterial3D = mesh.surface_get_material(index)  # look 1.5 uses shader materials
 		var texture := material.emission_texture
 		var texture_image := texture.get_image()
 		texture_image.decompress()
@@ -64,6 +64,8 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	runtime.set_process(false)
+	if runtime.natural_motion != null:
+		runtime.natural_motion.freeze()  # compare both renders in one pose
 	runtime.authored_motion_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	runtime._play_authored_motion(&"idle")
 	runtime.authored_motion_player.seek(2.0, true)

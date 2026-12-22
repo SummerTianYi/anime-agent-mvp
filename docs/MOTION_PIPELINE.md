@@ -34,6 +34,20 @@ The owner chose a bounded fallback rather than another cloth solver: restore the
 | Acceptance scope | The sampled idle views separate hands from the skirt. Pirouette is unchanged; listening v2 has its own four-view and transition evidence, still awaiting owner naturalness review. Neither constitutes universal collision-free production acceptance. |
 | Phase-1 mocap | Start with gentle torso sway/breathing, small nods and head glances; hands remain clear of skirt, torso and long pigtails. Add a small greeting only after checking its full trajectory. Defer crossed arms, hands on thighs/waist, crouches, high leg lifts and fast spins. Small amplitude alone is not a clearance guarantee. |
 
+## Natural motion layer (2026-12-22)
+
+`natural_motion.gd` is a `SkeletonModifier3D` that runs after every existing pose writer. Scripts and checks keep reading the unmodified source pose; only the rendered pose changes. In order:
+
+1. **Hand-over**: a change of motion starts from the pose and speed on screen and settles into the new clip, instead of jumping. AnimationPlayer blending is off while the layer runs.
+2. **Life**: breathing, a slow weight shift with feet planted by two-bone IK on the skinned `足D` chain, relaxed fingers, eye darts.
+3. **Arm guard**: forearm and hand are eased out of the torso. Listen, think and farewell are exempt because they were approved with body contact.
+4. **Skirt**: whole pleat bones rotate outward over a raised thigh. No vertex offsets and no cloth solver; the withdrawn stretching solver is not back.
+5. **Strands**: pigtails, tie and ribbons follow their own animated shape with fixed link lengths, a bend limit and body capsules. Short hair, trinket and skirt sway use the engine spring simulator.
+
+The pirouette GLB is unchanged. `align` in `motion_registry.json` trims it to two turns that open and close facing the viewer and keeps her on the spot. Nod and wave keep their target angles but ease in and out joint by joint.
+
+`ANIME_AGENT_NATURAL_MOTION=0` restores the previous behaviour, including the original pirouette. Known residue: brief hair/arm/skirt contact at spin speed and when the raised think hand is interrupted.
+
 ## Rebuild on this machine
 
 Run from the repository root. Inputs and intermediate outputs remain outside Git. The idle clip is generated without an external motion file; the pirouette command remains the retargeting reference.

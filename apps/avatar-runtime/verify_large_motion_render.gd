@@ -22,6 +22,10 @@ const MAX_DEFORM_MIRROR_ORIGIN_ERROR := 0.002
 const MAX_DEFORM_MIRROR_ROTATION_ERROR := 0.01
 
 
+## Poses as rendered: the natural motion layer changes them after the scripts ran.
+var shown := {}
+
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -43,6 +47,14 @@ func _run() -> void:
 	if runtime.avatar_render_viewport == null or runtime.avatar_render_viewport.size != RENDER_SIZE:
 		_fail("Large-motion render target is not 1920x2320")
 		return
+	var drawn_bones := {}
+	for chain in ARM_CHAINS + DEFORM_LEG_CHAINS:
+		for bone_name in chain:
+			drawn_bones[runtime.skeleton.find_bone(bone_name)] = true
+	runtime.skeleton.skeleton_updated.connect(func() -> void:
+		for bone in drawn_bones:
+			if bone >= 0:
+				shown[bone] = runtime.skeleton.get_bone_global_pose(bone))
 	if not _verify_skin_contract(runtime):
 		return
 
@@ -54,6 +66,8 @@ func _run() -> void:
 		action_summaries[str(action_case["id"])] = summary
 
 	runtime.set_process(false)
+	if runtime.natural_motion != null:
+		runtime.natural_motion.freeze()  # one frozen pose for the image comparison
 	if not await _verify_menu_isolation(runtime):
 		return
 
@@ -307,7 +321,7 @@ func _project_bone(runtime: Node, bone_name: String) -> Vector2:
 	var bone_index: int = runtime.skeleton.find_bone(bone_name)
 	if bone_index < 0:
 		return Vector2(-1000.0, -1000.0)
-	var pose: Transform3D = runtime.skeleton.get_bone_global_pose(bone_index)
+	var pose: Transform3D = shown.get(bone_index, runtime.skeleton.get_bone_global_pose(bone_index))
 	var world_position: Vector3 = runtime.skeleton.global_transform * pose.origin
 	return runtime.camera.unproject_position(world_position)
 
@@ -317,8 +331,8 @@ func _segment_camera_visibility(runtime: Node, start_name: String, end_name: Str
 	var end_index: int = runtime.skeleton.find_bone(end_name)
 	if start_index < 0 or end_index < 0:
 		return 0.0
-	var start_pose: Transform3D = runtime.skeleton.get_bone_global_pose(start_index)
-	var end_pose: Transform3D = runtime.skeleton.get_bone_global_pose(end_index)
+	var start_pose: Transform3D = shown.get(start_index, runtime.skeleton.get_bone_global_pose(start_index))
+	var end_pose: Transform3D = shown.get(end_index, runtime.skeleton.get_bone_global_pose(end_index))
 	var direction: Vector3 = runtime.skeleton.global_transform.basis * (end_pose.origin - start_pose.origin)
 	if direction.length_squared() < 0.000001:
 		return 0.0

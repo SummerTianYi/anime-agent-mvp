@@ -38,6 +38,8 @@ func _run() -> void:
 	await process_frame
 	runtime._cancel_authored_motion()
 	runtime.set_process(false)
+	if runtime.natural_motion != null:
+		runtime.natural_motion.freeze()  # one frozen pose for the image comparison
 	## Material A/B parity must compare one immutable pose. Restore the authored
 	## skeleton after disabling runtime processing so autoplay cannot leave the
 	## baseline and candidate renders on different animation frames.

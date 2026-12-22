@@ -55,9 +55,13 @@ const AUTHORED_MOTION_ENV := "ANIME_AGENT_USE_AUTHORED_MOTION"
 const AUTHORED_MOTION_AUTOPLAY_ENV := "ANIME_AGENT_AUTOPLAY_MOTION"
 const MODEL_LOOK_ENV := "ANIME_AGENT_MODEL_LOOK"
 const MODEL_LOOK_V12 := "1.2"
-const MODEL_LOOK_CURRENT := "1.4"
+const MODEL_LOOK_CURRENT := "1.5"
 const ModelLookV13 := preload("res://model_look_v13.gd")
+const NATURAL_MOTION_ENV := "ANIME_AGENT_NATURAL_MOTION"
+const NaturalMotion := preload("res://natural_motion.gd")
+const SmilePose := preload("res://smile_pose.gd")
 const ModelLookV14 := preload("res://model_look_v14.gd")
+const ModelLookV15 := preload("res://model_look_v15.gd")
 const MODEL_LOOK_TARGETS := {
 	"face": {"albedo": 0.24, "emission": 0.86, "roughness": 0.92, "rim": 0.04},
 	"body": {"albedo": 0.24, "emission": 0.86, "roughness": 0.92, "rim": 0.04},
@@ -78,6 +82,7 @@ const MODEL_LOOK_TARGETS := {
 @onready var fill_light: DirectionalLight3D = $FillLight
 
 var authored_motion_player: AnimationPlayer
+var natural_motion: SkeletonModifier3D
 var farewell_exit = preload("res://farewell_exit.gd").new()
 var exit_committed := false
 var portrait_capture = preload("res://portrait_capture.gd").new()
@@ -125,6 +130,7 @@ var bone_ids: Dictionary = {}
 var base_bone_rotations: Dictionary = {}
 var rest_bone_rotations: Dictionary = {}
 var action_axes: Dictionary = {}
+var nod_axes: Dictionary = {}
 var deform_bone_mirrors: Array = []
 var deform_mirror_base_global_poses: Dictionary = {}
 var pigtail_root_ids: Array[int] = []
@@ -159,6 +165,7 @@ var model_look_original_overrides: Dictionary = {}
 var model_look_preview_materials: Dictionary = {}
 var model_look_v13_materials: Dictionary = {}
 var model_look_v14_materials: Dictionary = {}
+var model_look_v15: RefCounted
 
 var core_socket: WebSocketPeer
 var core_ws_url := DEFAULT_CORE_WS_URL
@@ -203,6 +210,7 @@ func _ready() -> void:
 	_restore_bone_poses()
 	_cache_action_axes()
 	_prepare_authored_motions()
+	_setup_natural_motion()
 	_create_hud()
 	_create_interaction_ui()
 	_set_hud_visible(false)
@@ -392,6 +400,11 @@ func _prepare_authored_motions() -> void:
 	})
 
 
+func _setup_natural_motion() -> void:
+	if skeleton != null and _environment_flag(NATURAL_MOTION_ENV, true):
+		natural_motion = NaturalMotion.attach(self)
+
+
 func _load_authored_motion_clip(
 	clip_id: StringName,
 	clip_path: String,
@@ -433,6 +446,15 @@ func _load_authored_motion_clip(
 	if remapped_tracks > 0:
 		if bool(clip_data.get("relaxed_arms", false)):
 			_use_reference_arm_tracks(retargeted_animation)
+			remapped_tracks = retargeted_animation.get_track_count()
+		if clip_data.has("align") and _environment_flag(NATURAL_MOTION_ENV, true):
+			# A spin must point limbs at the viewer in passing; the correction
+			# would flip sides twice per turn and throw the arm across the body.
+			clip_data["preserve_limb_readability"] = false
+			var carrier := skeleton.find_bone("センター")
+			NaturalMotion.align_clip(retargeted_animation, clip_data["align"],
+				NodePath("%s:%s" % [get_path_to(skeleton), skeleton.get_bone_name(carrier)]),
+				skeleton.get_bone_global_rest(skeleton.get_bone_parent(carrier)))
 			remapped_tracks = retargeted_animation.get_track_count()
 		retargeted_animation.loop_mode = (
 			Animation.LOOP_LINEAR if bool(clip_data.get("loop", false)) else Animation.LOOP_NONE
@@ -538,6 +560,7 @@ func _play_authored_motion(clip_id: StringName = &"pirouette") -> void:
 	if authored_motion_active:
 		_cancel_authored_motion(false)
 	_restore_bone_poses()
+	_restore_body_centre()
 	authored_motion_name = clip_id
 	authored_motion_returning = false
 	action_name = String(clip_id)
@@ -545,7 +568,8 @@ func _play_authored_motion(clip_id: StringName = &"pirouette") -> void:
 	action_duration = authored_motion_player.get_animation(clip_id).length
 	authored_motion_active = true
 	var clip_data: Dictionary = authored_motion_clips[String(clip_id)]
-	authored_motion_player.play(clip_id, float(clip_data.get("blend_seconds", 0.0)))
+	# The natural layer hands over by itself; two blends at once would fight.
+	authored_motion_player.play(clip_id, 0.0 if natural_motion != null else float(clip_data.get("blend_seconds", 0.0)))
 	_update_hud()
 	print("GODOT_AUTHORED_MOTION_STARTED", clip_id)
 
@@ -571,6 +595,7 @@ func _cancel_authored_motion(return_to_idle: bool = false) -> void:
 	action_name = "idle"
 	action_elapsed = 0.0
 	_restore_bone_poses()
+	_restore_body_centre()
 	_update_hud()
 	if return_to_idle:
 		_play_default_idle_motion()
@@ -1060,8 +1085,7 @@ func handle_agent_event(event_type: String, payload: Dictionary = {}) -> void:
 			_start_action("wave", 2.35)
 		"avatar.greet":
 			_start_action("greet", 2.35)
-			_show_emotion("笑い", "微笑", 0.78, 2.35)
-			_set_expression("ウィンク", 0.72, 1.1)
+			_show_emotion("笑い", "微笑", 0.9, 2.6)
 		"avatar.pirouette":
 			_play_authored_motion()
 		"avatar.think":
@@ -1080,8 +1104,8 @@ func handle_agent_event(event_type: String, payload: Dictionary = {}) -> void:
 			_show_emotion_preset("angry", float(payload.get("intensity", 0.82)))
 		"avatar.wink":
 			_clear_emotions()
-			_set_expression("ウィンク右", 0.95, 1.2)
-			_set_expression("笑い", 0.45, 1.2)
+			_set_expression("ウィンク右", 1.0, 1.2)
+			_set_expression("にやり", 0.7, 1.4)
 			expression_name = "右眼单眨"
 		"avatar.tears":
 			_show_emotion_preset("tears", float(payload.get("intensity", 0.92)))
@@ -1224,6 +1248,9 @@ func _apply_action_pose() -> void:
 
 	var progress: float = clampf(action_elapsed / action_duration, 0.0, 1.0)
 	var fade: float = minf(minf(progress / 0.18, (1.0 - progress) / 0.22), 1.0)
+	if natural_motion != null:
+		_apply_natural_action(progress)
+		return
 
 	if action_name == "nod" or action_name == "greet":
 		var nod_angle := sin(action_elapsed * PI * 3.5) * deg_to_rad(11.0) * fade
@@ -1246,6 +1273,41 @@ func _apply_action_pose() -> void:
 
 	if action_name == "greet":
 		model.rotation.z = base_model_rotation.z + sin(action_elapsed * PI * 2.0) * deg_to_rad(1.8) * fade
+
+
+func _apply_natural_action(progress: float) -> void:
+	## Same gestures and target angles, with eased and staggered joints: the
+	## shoulder leads, the elbow follows, the wrist trails, and back in reverse.
+	var envelope := func(lead: float) -> float:
+		return smoothstep(0.0, 0.24, progress - lead) * (1.0 - smoothstep(0.72, 0.97, progress + lead * 0.6))
+	if action_name == "greet":
+		# The owner prefers the original greeting nod: same rhythm, same depth.
+		var fade := minf(minf(progress / 0.18, (1.0 - progress) / 0.22), 1.0)
+		var nod_angle := sin(action_elapsed * PI * 3.5) * deg_to_rad(11.0) * fade
+		_set_bone_offset("首", Quaternion(Vector3.RIGHT, nod_angle * 0.45))
+		_set_bone_offset("頭", Quaternion(Vector3.RIGHT, nod_angle))
+	if action_name == "nod":
+		# Two nods, the second smaller; a head drops and recovers, it does not swing.
+		var beat := progress * action_duration
+		var dip := 0.0
+		for nod in [[0.05, 13.0], [0.62, 7.5]]:
+			var phase := clampf((beat - float(nod[0])) / 0.62, 0.0, 1.0)
+			dip += float(nod[1]) * sin(PI * pow(phase, 0.8)) * sin(PI * pow(phase, 0.8))
+		if nod_axes.is_empty():
+			for bone_name in ["首", "頭"]:
+				nod_axes[bone_name] = _to_bone_local_axis(bone_ids[bone_name], skeleton.global_basis.orthonormalized().inverse() * model.global_basis.orthonormalized() * Vector3.RIGHT)
+		_set_bone_offset("首", Quaternion(nod_axes["首"], deg_to_rad(dip * 0.35)))
+		_set_bone_offset("頭", Quaternion(nod_axes["頭"], deg_to_rad(dip * 0.75)))
+	if action_name == "wave" or action_name == "greet":
+		var upper: float = envelope.call(0.0)
+		var elbow: float = envelope.call(0.05)
+		var wrist: float = envelope.call(0.09)
+		var swing := action_elapsed * PI * 3.9
+		_set_bone_offset("腕.R", Quaternion(_action_axis("lift.R", Vector3.FORWARD), deg_to_rad(WAVE_UPPER_ARM_ANGLE + 2.0 * sin(swing + 0.5)) * upper))
+		_set_bone_offset("ひじ.R", Quaternion(_action_axis("elbow.R", Vector3.FORWARD), deg_to_rad(WAVE_ELBOW_BEND_ANGLE + WAVE_ELBOW_SWAY_ANGLE * 1.3 * sin(swing)) * elbow))
+		_set_bone_offset("手首.R",
+			Quaternion(_action_axis("wrist.R", Vector3.UP), deg_to_rad(WAVE_WRIST_ROLL_ANGLE) * wrist)
+				* Quaternion(_action_axis("wrist_wave.R", Vector3.FORWARD), deg_to_rad(WAVE_WRIST_SWAY_ANGLE) * sin(swing - 0.7) * wrist))
 
 
 func _cache_action_axes() -> void:
@@ -1503,6 +1565,15 @@ func _restore_bone_poses() -> void:
 		skeleton.set_bone_pose_rotation(bone_index, rest_bone_rotations[bone_index])
 
 
+func _restore_body_centre() -> void:
+	## Only some clips key the body centre. Without this, a clip that ends or is
+	## interrupted while leaning leaves her leaning, because idle never resets it.
+	var centre := skeleton.find_bone("センター") if skeleton != null else -1
+	if centre >= 0:
+		skeleton.set_bone_pose_rotation(centre, skeleton.get_bone_rest(centre).basis.get_rotation_quaternion())
+		skeleton.set_bone_pose_position(centre, skeleton.get_bone_rest(centre).origin)
+
+
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
 		return node as Skeleton3D
@@ -1636,7 +1707,7 @@ func set_model_look_version(version: String) -> void:
 		requested = "1.1"
 	elif requested in ["1.2", "1.2-preview"]:
 		requested = MODEL_LOOK_V12
-	elif requested in ["1.3", "1.4"]:
+	elif requested in ["1.3", "1.4", "1.5"]:
 		pass
 	else:
 		requested = MODEL_LOOK_CURRENT
@@ -1646,15 +1717,21 @@ func set_model_look_version(version: String) -> void:
 	if requested == model_look_version and not model_look_original_overrides.is_empty():
 		return
 	_cache_model_look_materials()
+	if model_look_v15 != null:
+		model_look_v15.leave()  # also returns lights and shadow settings
 	for surface_index in model_look_original_overrides.keys():
 		var material: Material = model_look_original_overrides.get(surface_index)
 		if requested == MODEL_LOOK_V12:
 			material = model_look_preview_materials.get(surface_index)
 		elif requested == "1.3":
 			material = model_look_v13_materials.get(surface_index)
-		elif requested == "1.4":
+		elif requested in ["1.4", "1.5"]:
 			material = model_look_v14_materials.get(surface_index)
 		face_mesh.set_surface_override_material(int(surface_index), material)
+	if requested == "1.5":
+		if model_look_v15 == null:
+			model_look_v15 = ModelLookV15.new()
+		model_look_v15.enter(face_mesh, key_light, fill_light)
 	model_look_version = requested
 	model_look_preview_enabled = requested != "1.1"
 
@@ -1776,11 +1853,13 @@ func _process_expressions(delta: float) -> void:
 	var blink := 0.0
 	for eye in ["まばたき", "まばたき左", "まばたき右", "ウィンク", "ウィンク右"]:
 		blink = maxf(blink,float(expression_targets.get(eye,0.0)))
+	var smile := {} if emotion_preset.active() else SmilePose.resolve(expression_targets, expression_timers, agent_state == "speaking")
 	for name in expression_ids.keys():
 		var current := float(expression_values[name])
-		var target := float(expression_targets[name])
+		var target := float(smile.get(name, expression_targets[name]))
 		target = emotion_preset.resolve(name,target,agent_state == "speaking",blink)
-		current = lerpf(current, target, 1.0 - exp(-delta * 18.0))
+		var rate: float = SmilePose.RATE if name in SmilePose.SHAPES and not emotion_preset.active() else 18.0
+		current = lerpf(current, target, 1.0 - exp(-delta * rate))
 		if absf(current - target) < 0.00001:
 			current = target
 		expression_values[name] = current

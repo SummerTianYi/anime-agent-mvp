@@ -4,6 +4,9 @@ const Preview = preload("res://lookdev/render_candidate.gd")
 const Exit = preload("res://farewell_exit.gd")
 class TestRuntime extends Preview.OfflineRuntime:
 	var reasons: Array[String] = []
+	# Stay offline even while the real companion is running on this machine.
+	func _process_core_bridge(_delta: float) -> void:
+		pass
 	func _finish_exit(reason: String) -> void:
 		if not exit_committed:
 			exit_committed = true

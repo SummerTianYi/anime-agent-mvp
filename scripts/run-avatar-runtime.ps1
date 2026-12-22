@@ -50,6 +50,13 @@ if ([string]::IsNullOrWhiteSpace($env:ANIME_AGENT_MODEL_LOOK)) {
     }
 }
 
+if ([string]::IsNullOrWhiteSpace($env:ANIME_AGENT_NATURAL_MOTION)) {
+    $configuredNaturalMotion = Get-LocalEnvValue -Name "ANIME_AGENT_NATURAL_MOTION"
+    if (-not [string]::IsNullOrWhiteSpace($configuredNaturalMotion)) {
+        $env:ANIME_AGENT_NATURAL_MOTION = $configuredNaturalMotion
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($env:ANIME_AGENT_SPEECH_GAIN_DB)) {
     $configuredSpeechGain = Get-LocalEnvValue -Name "ANIME_AGENT_SPEECH_GAIN_DB"
     if (-not [string]::IsNullOrWhiteSpace($configuredSpeechGain)) {

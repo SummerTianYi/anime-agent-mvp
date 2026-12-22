@@ -339,3 +339,16 @@ Codex 通过官模开放手掌平面推导肘部参考铰链，将肩部完整�
 - 设置持久化到 `user://ui_prefs.cfg`，测试与截图用 `ANIME_AGENT_UI_PREFS` 指向临时文件。可设主题、按时间换主题、字号 100–150%、闪光、字幕、状态标签、默认思考强度、开发者模式。手帐「我们的日子」只放真实数据：天依生日与最早留存对话。
 - `runtime.gd` 只加有 `has_method` 守卫的挂钩：`permission.pending`、agent 状态、Core 连接状态、语音分段字幕、按面板宽度判定朝向，告别时关闭小窗。Core 与 WebSocket 协议不变。
 - 测试：重写 `verify_effort_ui.gd`，新增 `verify_companion_ui.gd`，`capture_tool_activity.gd` 改为三主题预览截图。四个原有 UI 守卫隔离界面偏好文件。原型插画目录加入 `.gitignore`，只留本地。
+
+### 外观 1.5 与自然动作层（2026-12-22）
+
+状态：用户选定中间强度的阴影后，已于 2026-12-22 安装到日常运行目录；`model-versions/1.5` 正式档案尚未冻结。
+
+- **外观 1.5**：`model_look_v15.gd`、`toon_v15.gdshader`、`outline_v15.gdshader`。15 个表面改柔边明暗、描边、真实投影，并按曲面加连续体积光、朝下压暗和轮廓收暗（首版只有两档明暗，用户反馈太白、太平后重调，再按反馈取中间强度），直接读原始 PNG 避免压缩色块；沿用 1.4 的五官细节。灯光由 1.5 接管，离开时原样还原。
+- **自然动作层**：`natural_motion.gd`。动作衔接、呼吸与重心、手臂避让、裙片让开抬起的大腿、马尾/领带/飘带跟随。源姿态不改，官方 GLB、骨架、动作文件均未改动。
+- **转圈**：通过 `motion_registry.json` 的 `align` 重新取景，起止都面向用户；为此不再对它做手臂透视校正。
+- **点头、挥手**：目标角度不变，改为各关节先后缓起缓落。打招呼里的点头按用户要求保留原来的频率和幅度。
+- **转圈后站直**：转圈会带动「センター」，待机没有这根骨骼的数据，剪短片段后她会停在倾斜姿势。现在动作结束或被打断都会让它回位，检查见 `verify_natural_motion.gd`。
+- **微笑**：新增 `smile_pose.gd`。官方「笑い」只动眼睛，停在 70–90% 会留一条绿缝，和眨眼叠加会压皱眼皮（打招呼的问题就在这）。现在眼睛只停在笑弯或微眯，嘴角一起动，眨眼不再叠加；打招呼去掉了单眼眨。检查见 `verify_smile.gd`。
+- **检查**：新增 `verify_natural_motion.gd`、`verify_model_look_v15.gd`。`verify_large_motion_render.gd` 改为按实际显示的姿态取样，`verify_model_look.gd`、`verify_hd_capture.gd` 比较图像前先冻结动作层，阈值均未改。`verify_farewell.gd` 改为全程离线，之前天依开着时它会连上正式 Core。
+- **未解决**：高速旋转和打断思考动作时，马尾与手臂、裙子仍有短暂接触。`verify_emotion_presets.gd` 在改动前后同样失败。

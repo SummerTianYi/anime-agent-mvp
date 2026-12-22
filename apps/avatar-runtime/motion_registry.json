@@ -20,6 +20,7 @@
       "bone_layer": "full_body",
       "loop": false,
       "blend_seconds": 0.18,
+      "align": {"start": 0.97, "end": 2.95, "speed": 0.9, "yaw": 154, "from": [-0.07, 0.83], "to": [-0.11, 0.37], "travel": [1.9, 2.95]},
       "minimum_duration": 4.8,
       "sample_seconds": 1.0
     },
