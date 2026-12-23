@@ -5,10 +5,10 @@ extends RefCounted
 
 const TOON := preload("res://toon_v15.gdshader")
 const LINE := preload("res://outline_v15.gdshader")
-const FACE_DETAIL := preload("res://face_detail_v14.gdshader")
+const FACE_DETAIL := preload("res://face_detail_v15.gdshader")
 
 const SKIN := {"shade": Vector3(0.91, 0.79, 0.785), "lit": Vector3(0.99, 0.97, 0.955), "edge": 0.0, "soft": 0.26, "form": 0.9, "cast": 0.7, "volume": 0.4, "under": 0.04, "turn": 0.3, "turn_tint": Vector3(0.86, 0.68, 0.68)}
-const FACE := {"shade": Vector3(0.94, 0.84, 0.84), "lit": Vector3(0.995, 0.98, 0.97), "edge": -0.3, "soft": 0.32, "form": 0.75, "cast": 0.45, "graze": 1.0, "neutral_mix": 1.0, "volume": 0.05, "under": 0.0, "turn": 0.25, "turn_tint": Vector3(0.90, 0.75, 0.75)}
+const FACE := {"shade": Vector3(0.94, 0.84, 0.84), "lit": Vector3(0.995, 0.98, 0.97), "edge": -0.3, "soft": 0.32, "form": 0.75, "cast": 0.45, "graze": 1.0, "neutral_mix": 1.0, "volume": 0.16, "under": 0.0, "turn": 0.32, "turn_tint": Vector3(0.90, 0.75, 0.75)}
 const HAIR := {"shade": Vector3(0.73, 0.73, 0.85), "lit": Vector3(0.98, 0.985, 1.01), "saturation": 1.10, "edge": 0.10, "soft": 0.20, "cast": 0.55, "graze": 0.55, "rim": 0.08, "gloss": 0.09, "volume": 0.4, "under": 0.09, "turn": 0.2}
 const CLOTH := {"shade": Vector3(0.72, 0.75, 0.86), "lit": Vector3(0.945, 0.95, 0.965), "saturation": 1.06, "edge": 0.06, "soft": 0.20, "cast": 0.65, "graze": 0.5, "rim": 0.04, "volume": 0.5, "under": 0.11, "turn": 0.35, "turn_tint": Vector3(0.68, 0.71, 0.85)}
 const DARK := {"shade": Vector3(0.75, 0.75, 0.88), "lit": Vector3(1.07, 1.07, 1.11), "saturation": 1.05, "edge": 0.05, "soft": 0.30, "rim": 0.11, "volume": 0.45, "under": 0.06, "turn": 0.2}

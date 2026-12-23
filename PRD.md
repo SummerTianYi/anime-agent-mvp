@@ -66,6 +66,7 @@ anime-agent-mvp/
 | `apps/avatar-runtime/farewell_speech_gate.gd` | 将本次退出请求的动画完成与语音完成关联，排除旧语音或迟到事件。 |
 | `apps/avatar-runtime/model_look_v13.gd`、`model_look_v14.gd` | 已有外观版本的运行时材质/细节配置。当前验收使用 1.4，旧版本用于兼容与回退。 |
 | `apps/avatar-runtime/face_detail_v14.gdshader` | 1.4 五官细节的着色器实现。 |
+| `apps/avatar-runtime/face_detail_v15.gdshader` | 1.5 五官立体感的着色器实现。 |
 | `apps/avatar-runtime/portrait_capture.gd` | 角色专用高清透明截图导出。 |
 | `apps/avatar-runtime/assets/README.md` | 受限角色、纹理及动作资源的本地放置说明；二进制不公开入库。 |
 | `apps/avatar-runtime/mocap/` | 倾听、思考、告别的动作制作、冻结和回归代码及资源契约；原始真人视频、候选成片不属于公开交付。 |
