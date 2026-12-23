@@ -352,3 +352,12 @@ Codex 通过官模开放手掌平面推导肘部参考铰链，将肩部完整�
 - **微笑**：新增 `smile_pose.gd`。官方「笑い」只动眼睛，停在 70–90% 会留一条绿缝，和眨眼叠加会压皱眼皮（打招呼的问题就在这）。现在眼睛只停在笑弯或微眯，嘴角一起动，眨眼不再叠加；打招呼去掉了单眼眨。检查见 `verify_smile.gd`。
 - **检查**：新增 `verify_natural_motion.gd`、`verify_model_look_v15.gd`。`verify_large_motion_render.gd` 改为按实际显示的姿态取样，`verify_model_look.gd`、`verify_hd_capture.gd` 比较图像前先冻结动作层，阈值均未改。`verify_farewell.gd` 改为全程离线，之前天依开着时它会连上正式 Core。
 - **未解决**：高速旋转和打断思考动作时，马尾与手臂、裙子仍有短暂接触。`verify_emotion_presets.gd` 在改动前后同样失败。
+
+### 内存瘦身（2026-12-22）
+
+状态：2026-12-22 已安装到日常使用的副本，真实启动与语音预热正常。数字为进程提交内存（Private Bytes），在隔离环境逐段测得；安装后实测语音 6.4–6.6 GB、桌面模型 1.26 GB、Core 待机 0.1 GB（首次语音识别后约 0.43 GB）。
+
+- **Core**：2.95 GB → 0.43 GB。`agent_core/__init__.py` 在加载 numpy、ctranslate2 之前设 `OPENBLAS_NUM_THREADS=1`、`CT2_USE_MKL=0`。识别模型和精度类型不变；36 句真实录音的拼音准确率 0.9429 → 0.9439，速度相当，个别句子的用字、繁简或标点会不同。
+- **桌面模型**：1.46 GB → 1.29 GB，显存 1.0 GB → 0.82 GB。`scripts/apply-lean-imports.ps1` 把角色贴图改为 BC7 导入，`strip_motion_mesh.gd` 在导入动作 GLB 时去掉重复的模型网格。源文件不变。
+- **语音服务**（独立仓库 anime-agent-tts）：8.1 GB → 6.6 GB。固定随机种子合成三句，与改动前逐字节一致。
+- **检查**：新增 `test_memory_footprint.py`。

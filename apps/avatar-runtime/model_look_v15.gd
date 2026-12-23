@@ -122,8 +122,11 @@ func _build() -> void:
 
 
 static func _full_quality(imported: Texture2D) -> Texture2D:
-	## The imported atlas is block-compressed (DXT1), which shows as blotches on
-	## flat cel colours. Read the original PNG; fall back to the import.
+	## A DXT1 import shows as blotches on flat cel colours, so read the original
+	## PNG instead. A BC7 import (scripts/apply-lean-imports.ps1) is close to the
+	## PNG at a quarter of its memory and is used as it is.
+	if imported is CompressedTexture2D and imported.load_path.contains(".bptc."):
+		return imported
 	var path := imported.resource_path
 	if not FileAccess.file_exists(path) or path.get_extension().to_lower() != "png":
 		return imported
