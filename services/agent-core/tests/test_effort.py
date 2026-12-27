@@ -62,11 +62,11 @@ class EffortPromptNotesTest(unittest.TestCase):
         self.assertIn("3轮", note)
 
     def test_same_question_contracts_visibly_differ(self) -> None:
-        # 同一个问题三档的回答形态必须一眼可辨：短口语 vs 完整段落 vs 结构化交付
-        for level in EFFORT_LEVELS:
-            self.assertIn("不强制句数或列表", effort_prompt_note(level))
-            self.assertIn("权限和人格与其他档一致", effort_prompt_note(level))
-            self.assertIn("尚未确认支持", effort_prompt_note(level))
+        # 档位只改变投入，不改变人格、权限和篇幅，所以说明里只讲预算。
+        notes = {effort_prompt_note(level) for level in EFFORT_LEVELS}
+        self.assertEqual(len(notes), len(EFFORT_LEVELS))
+        for note in notes:
+            self.assertIn("还剩什么", note)
 
 
 if __name__ == "__main__":

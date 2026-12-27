@@ -95,6 +95,23 @@ class MemoryStore:
                 fact_id INTEGER NOT NULL,
                 PRIMARY KEY(session_id, entity, attribute)
             );
+            CREATE TABLE IF NOT EXISTS fact_details (
+                fact_id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL DEFAULT 'fact',
+                due_on TEXT NOT NULL DEFAULT '',
+                replaced_by INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS message_moods (
+                message_id INTEGER PRIMARY KEY,
+                emotion TEXT NOT NULL DEFAULT 'neutral',
+                gesture TEXT NOT NULL DEFAULT 'none'
+            );
+            CREATE TABLE IF NOT EXISTS session_notes (
+                session_id INTEGER PRIMARY KEY,
+                summary TEXT NOT NULL DEFAULT '',
+                upto_message_id INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
         columns = {row[1] for row in self.connection.execute("PRAGMA table_info(messages)")}
@@ -139,8 +156,14 @@ class MemoryStore:
         if row is None:
             return False
         self.connection.execute(
+            "DELETE FROM message_moods WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ?)",
+            (session_id,),
+        )
+        self.connection.execute(
             "DELETE FROM messages WHERE conversation_id = ?", (session_id,)
         )
+        # A deleted conversation takes its summary with it.
+        self.connection.execute("DELETE FROM session_notes WHERE session_id = ?", (session_id,))
         self.connection.execute(
             "DELETE FROM sessions WHERE id = ?", (session_id,)
         )
@@ -199,11 +222,14 @@ class MemoryStore:
         if session_id is None:
             return []
         rows = self.connection.execute(
-            "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
+            "SELECT m.role, m.content, d.emotion, d.gesture FROM messages m"
+            " LEFT JOIN message_moods d ON d.message_id = m.id"
+            " WHERE m.conversation_id = ? ORDER BY m.id DESC LIMIT ?",
             (session_id, limit),
         ).fetchall()
         return [
-            {"role": str(row["role"]), "content": str(row["content"])}
+            {"role": str(row["role"]), "content": str(row["content"]),
+             **({"emotion": str(row["emotion"]), "gesture": str(row["gesture"])} if row["emotion"] else {})}
             for row in reversed(rows)
         ]
 
@@ -232,14 +258,21 @@ class MemoryStore:
         content: str,
         request_id: str = "",
         conversation_id: int | None = None,
+        emotion: str = "neutral",
+        gesture: str = "none",
     ) -> int:
         session_id = conversation_id if conversation_id is not None else self.latest_session_id()
         if session_id is None:
             session_id = self.create_session()["id"]
-        self.connection.execute(
+        cursor = self.connection.execute(
             "INSERT INTO messages (role, content, request_id, conversation_id) VALUES (?, ?, ?, ?)",
             (role, content, request_id, session_id),
         )
+        if (emotion, gesture) != ("neutral", "none"):
+            self.connection.execute(
+                "INSERT INTO message_moods(message_id, emotion, gesture) VALUES (?, ?, ?)",
+                (cursor.lastrowid, emotion, gesture),
+            )
         if role == "user":
             title = content.strip()[:12]
             if title:
@@ -280,6 +313,8 @@ class MemoryStore:
         scope: str = "global",
         status: str = "pending",
         source_request_id: str = "",
+        kind: str = "fact",
+        due_on: str = "",
     ) -> int:
         """Append a candidate. Only correct_fact may supersede existing facts.
 
@@ -292,8 +327,120 @@ class MemoryStore:
             (session_id, scope, content, status, source_request_id),
         )
         fact_id = int(cursor.lastrowid)
+        if (kind, due_on) != ("fact", ""):
+            self.connection.execute(
+                "INSERT INTO fact_details(fact_id, kind, due_on) VALUES (?, ?, ?)", (fact_id, kind, due_on))
         self.connection.commit()
         return fact_id
+
+    # --- companion memory: what the journal shows, and conversation notes ---
+
+    def list_memories(self) -> list[dict[str, Any]]:
+        """Lasting memories, newest first. Session-only and unconfirmed ones stay out."""
+        rows = self.connection.execute(
+            "SELECT f.fact_id, f.content, f.created_at, COALESCE(d.kind, 'fact') AS kind,"
+            " COALESCE(d.due_on, '') AS due_on FROM facts f LEFT JOIN fact_details d ON d.fact_id = f.fact_id"
+            " WHERE f.status = 'confirmed' AND f.scope = 'global' ORDER BY f.fact_id DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    def replace_memory(self, fact_id: int, content: str, *, kind: str = "fact", due_on: str = "",
+                       source_request_id: str = "") -> int | None:
+        """Store a new version and retire the old one in a single transaction."""
+        with self.connection:
+            old = self.connection.execute(
+                "SELECT session_id FROM facts WHERE fact_id = ? AND status = 'confirmed' AND scope = 'global'",
+                (fact_id,)).fetchone()
+            if old is None:
+                return None
+            cursor = self.connection.execute(
+                "INSERT INTO facts(session_id, scope, content, status, source_request_id)"
+                " VALUES (?, 'global', ?, 'confirmed', ?)", (old["session_id"], content, source_request_id))
+            new_id = int(cursor.lastrowid)
+            self.connection.execute(
+                "INSERT INTO fact_details(fact_id, kind, due_on) VALUES (?, ?, ?)", (new_id, kind, due_on))
+            self.connection.execute("UPDATE facts SET status = 'superseded' WHERE fact_id = ?", (fact_id,))
+            self.connection.execute(
+                "INSERT INTO fact_details(fact_id, replaced_by) VALUES (?, ?)"
+                " ON CONFLICT(fact_id) DO UPDATE SET replaced_by = excluded.replaced_by", (fact_id, new_id))
+        return new_id
+
+    def forget_memory(self, fact_id: int) -> bool:
+        """Remove a memory together with its older versions, so nothing resurfaces."""
+        with self.connection:
+            if self.connection.execute(
+                    "SELECT 1 FROM facts WHERE fact_id = ? AND status = 'confirmed' AND scope = 'global'",
+                    (fact_id,)).fetchone() is None:
+                return False
+            corrections = [(row["correction_id"], json.loads(row["result"])) for row in self.connection.execute(
+                "SELECT correction_id, result FROM fact_corrections")]
+            doomed, queue = set(), [fact_id]
+            while queue:
+                current = queue.pop()
+                if current in doomed:
+                    continue
+                doomed.add(current)
+                queue += [row[0] for row in self.connection.execute(
+                    "SELECT fact_id FROM fact_details WHERE replaced_by = ?", (current,))]
+                queue += [saved["old_fact_id"] for _, saved in corrections
+                          if saved.get("outcome") == "corrected" and saved.get("new_fact_id") == current
+                          and saved.get("scope") == "global"]
+            for item in doomed:
+                for table in ("facts", "fact_details", "fact_overrides"):
+                    self.connection.execute(f"DELETE FROM {table} WHERE fact_id = ?", (item,))
+            for correction_id, saved in corrections:
+                if saved.get("old_fact_id") in doomed or saved.get("new_fact_id") in doomed:
+                    self.connection.execute("DELETE FROM fact_corrections WHERE correction_id = ?", (correction_id,))
+        return True
+
+    def last_user_message_at(self, before_request: str = "") -> str | None:
+        row = self.connection.execute(
+            "SELECT created_at FROM messages WHERE role = 'user' AND request_id != ? ORDER BY id DESC LIMIT 1",
+            (before_request,)).fetchone()
+        return str(row["created_at"]) if row else None
+
+    def turns_since_note(self, session_id: int, limit: int = 40) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT id, role, content, created_at FROM messages WHERE conversation_id = ? AND id > COALESCE("
+            "(SELECT upto_message_id FROM session_notes WHERE session_id = ?), 0) ORDER BY id DESC LIMIT ?",
+            (session_id, session_id, limit)).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def sessions_without_note(self, limit: int = 3) -> list[int]:
+        rows = self.connection.execute(
+            "SELECT m.conversation_id AS id FROM messages m LEFT JOIN session_notes n"
+            " ON n.session_id = m.conversation_id WHERE m.role = 'user' AND m.id > COALESCE(n.upto_message_id, 0)"
+            " GROUP BY m.conversation_id ORDER BY MAX(m.id) DESC LIMIT ?", (limit,)).fetchall()
+        return [int(row["id"]) for row in rows]
+
+    def session_note(self, session_id: int) -> str:
+        row = self.connection.execute(
+            "SELECT summary FROM session_notes WHERE session_id = ?", (session_id,)).fetchone()
+        return str(row["summary"]) if row else ""
+
+    def save_session_note(self, session_id: int, summary: str, upto_message_id: int) -> None:
+        self.connection.execute(
+            "INSERT INTO session_notes(session_id, summary, upto_message_id) VALUES (?, ?, ?)"
+            " ON CONFLICT(session_id) DO UPDATE SET summary = excluded.summary,"
+            " upto_message_id = excluded.upto_message_id, updated_at = CURRENT_TIMESTAMP",
+            (session_id, summary, upto_message_id))
+        self.connection.commit()
+
+    def recent_notes(self, exclude_session: int | None = None, limit: int = 3) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT n.session_id, n.summary, MAX(m.created_at) AS talked_at FROM session_notes n"
+            " JOIN messages m ON m.conversation_id = n.session_id WHERE n.summary != '' AND n.session_id IS NOT ?"
+            " GROUP BY n.session_id ORDER BY MAX(m.id) DESC LIMIT ?", (exclude_session, limit)).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        row = self.connection.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.connection.execute(
+            "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value))
+        self.connection.commit()
 
     def visible_fact_rows(self, session_id: int | None) -> list[dict[str, Any]]:
         rows = self.connection.execute(

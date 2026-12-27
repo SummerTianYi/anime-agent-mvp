@@ -145,6 +145,16 @@ class SpeechClient:
             return self._healthy
         return self.probe_health()
 
+    def voice_signature(self) -> str | None:
+        """Which voice is loaded; None until the sidecar is ready to speak."""
+        try:
+            payload = _get_json(self.health_url, self.health_timeout)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return None
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            return None
+        return str(payload.get("voice") or "unversioned")
+
     def invalidate_health(self) -> None:
         self._healthy = None
 

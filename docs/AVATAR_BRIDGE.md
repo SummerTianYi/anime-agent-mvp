@@ -57,7 +57,25 @@ Core 只向 `avatar` 和 `ui` 角色发送状态事件：
 
 ## 主动问候（D 期·部分）
 
-Avatar 连接后，Core 可通过 `chat.response` 和 `avatar.speak` 发送启动问候，受 `ANIME_AGENT_QUIET_START`、`ANIME_AGENT_QUIET_END`、`ANIME_AGENT_PROACTIVE_COOLDOWN` 约束。设置 `ANIME_AGENT_IDLE_THRESHOLD=0` 可关闭后台空闲监测。启用监测时，连续空闲 600 秒才有资格播放一次本地提醒，键鼠活动开启新的计时周期。播放前复查免打扰和会话状态，决策写入事件表。
+Avatar 连接后，Core 可通过 `chat.response` 和 `avatar.speak` 发送启动问候，受 `ANIME_AGENT_QUIET_START`、`ANIME_AGENT_QUIET_END`、`ANIME_AGENT_PROACTIVE_COOLDOWN` 约束。启动后她只在三种时候自己开口：离开至少 `ANIME_AGENT_AWAY_SECONDS`（默认 1800 秒）后回来、连续使用约 100 分钟、当天有记下的约定。两次之间至少隔 `ANIME_AGENT_MOMENT_COOLDOWN`（默认 2700 秒），一天最多四次，没有合适的话就不出声。`ANIME_AGENT_IDLE_THRESHOLD=0` 或设置窗口“陪伴”里的开关都能关掉。播放前复查免打扰和会话状态，决策写入事件表。
+
+## 触摸、记忆与陪伴设置
+
+Avatar 自己先做表情，再告知 Core；Core 空闲且已有配好音的短句时才接话：
+
+```json
+{"type":"avatar.interaction","event":"avatar.touched","payload":{"zone":"head"}}
+```
+
+`zone` 为 `head`（在头上来回抚摸）或 `poke`（轻点脸）。
+
+| 发送 | 收到 |
+| --- | --- |
+| `memory.list.request` | `memory.list.response`，`memories` 每项含 `id`、`text`、`kind`（`fact`/`event`/`promise`）、`dueOn`、`past`、`savedOn` |
+| `memory.edit`（`id`、`text`）、`memory.delete`（`id`） | 同上；没有改成时附 `problem` |
+| `companion.settings.request`、`companion.settings.set`（`proactive`: `on`/`off`） | `companion.settings` |
+
+记忆变化时 Core 也会主动推送 `memory.list.response`。`avatar.command` 新增 `avatar.shy`。带 `diagnostic: true` 的 `core.error` 只供记录，界面不显示，因为她已经用自己的话说明了。带 `Origin` 的 WebSocket 连接只接受本机页面。
 
 ## 角色点击与菜单
 

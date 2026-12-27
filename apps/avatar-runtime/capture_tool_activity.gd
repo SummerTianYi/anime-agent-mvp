@@ -68,6 +68,10 @@ func _run() -> void:
 			ui._show_journal_tab("days")
 			await _settle()
 			_save(_window_image(ui.journal_window), "%s_journal_days.png" % skin)
+			ui._show_journal_tab("memory")
+			ui.on_memories(_sample_memories())
+			await _settle()
+			_save(_window_image(ui.journal_window), "%s_journal_memory.png" % skin)
 			ui._show_journal_tab("conv")
 		ui._close_history_page()
 
@@ -75,6 +79,9 @@ func _run() -> void:
 		await _settle()
 		_save(_window_image(ui.settings_window), "%s_settings.png" % skin)
 		if skin == "night":
+			ui._open_settings("care")
+			await _settle()
+			_save(_window_image(ui.settings_window), "%s_settings_care.png" % skin)
 			ui._open_settings("chat")
 			await _settle()
 			_save(_window_image(ui.settings_window), "%s_settings_chat.png" % skin)
@@ -93,6 +100,14 @@ func _run() -> void:
 			_save(_crop_companion(), "%s_menu_subtitle.png" % skin)
 			ui.on_agent_state("idle")
 			ui.subtitle.visible = false
+			ui.hide_all()
+			ui._open_interaction()
+			ui.avatar.handle_agent_event("avatar.shy")
+			for _i in range(30):
+				await process_frame
+			await _settle()
+			_save(_crop_companion(), "%s_interaction.png" % skin)
+			ui.hide_all()
 
 			ui.tool_diagnostics = true
 			ui.on_permission_pending(21, [])
@@ -109,6 +124,16 @@ func _run() -> void:
 
 	print("UI_CAPTURE_DONE ", out_dir)
 	quit(0)
+
+
+func _sample_memories() -> Array:
+	var due := _recent_stamp(-4).split(" ")[0]
+	var saved := _recent_stamp(2).split(" ")[0]
+	return [
+		{"id": 1, "text": "你约了她周末一起整理歌单", "kind": "promise", "dueOn": due, "past": false, "savedOn": saved},
+		{"id": 2, "text": "你最近在准备期末考试，睡得有点晚", "kind": "event", "dueOn": null, "past": false, "savedOn": saved},
+		{"id": 3, "text": "你喜欢喝不加糖的美式", "kind": "fact", "dueOn": null, "past": false, "savedOn": saved},
+	]
 
 
 func _fill_chat() -> void:
@@ -131,7 +156,7 @@ func _crop_companion() -> Image:
 	if full == null or full.is_empty():
 		return null
 	var area := Rect2(ui.canvas_origin + Vector2(60.0, 40.0), Vector2(440.0, 700.0))
-	for panel in [ui.chat_panel, ui.menu_panel, ui.subtitle]:
+	for panel in [ui.chat_panel, ui.menu_panel, ui.interaction_panel, ui.subtitle]:
 		if panel.visible:
 			area = area.merge(Rect2(ui.canvas_origin + panel.position, panel.size * panel.scale))
 	area = area.grow(18.0).intersection(Rect2(Vector2.ZERO, full.get_size()))

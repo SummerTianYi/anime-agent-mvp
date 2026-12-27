@@ -10,7 +10,7 @@ from agent_core import main as core
 from agent_core.storage import MemoryStore
 from agent_core.actions import ActionLedger
 from agent_core.stt_input import CaptureState, simplify_transcript
-from agent_core.proactive import IdlePolicy
+from agent_core.proactive_moments import Moment, MomentPolicy
 from agent_core.result_pages import ResultPages
 from agent_core.memory_retrieval import retrieve_task_memories
 from agent_core.harness import CharacterHarness
@@ -193,72 +193,61 @@ class VoiceInputTests(unittest.IsolatedAsyncioTestCase):
             listener.assert_not_called(); chat.assert_not_called()
 
 
-class IdleEpisodeTests(unittest.TestCase):
-    day=time.struct_time((2026,10,4,14,0,0,0,0,0))
-    def test_600_boundary_once_even_after_long_wait_then_reset(self):
-        p=IdlePolicy()
-        self.assertFalse(p.decide(599,self.day,1599)[0])
-        self.assertTrue(p.decide(600,self.day,1600)[0])
-        p.mark_spoken(1600)
-        self.assertFalse(p.decide(10000,self.day,11000)[0])
-        self.assertFalse(p.decide(0,self.day,11001)[0])
-        self.assertTrue(p.decide(600,self.day,11601)[0])
+class MomentPlaybackTests(unittest.IsolatedAsyncioTestCase):
+    """A remark she makes by herself always gives way to the user."""
 
-    def test_quiet_does_not_consume_episode(self):
-        p=IdlePolicy()
-        night=time.struct_time((2026,10,4,23,0,0,0,0,0))
-        self.assertFalse(p.decide(600,night,1600)[0])
-        self.assertTrue(p.decide(700,self.day,1700)[0])
+    def patches(self, **values):
+        self.hub=type("Hub",(),{"send_roles":AsyncMock(),"role_count":lambda *_:1})()
+        self.lock=asyncio.Lock()
+        base={"hub":self.hub,"TTS_ENABLED":True,"_agent_state":"idle","_proactive_pending":set(),
+              "chat_lock":self.lock,"voice_capture":CaptureState(),"moment_policy":MomentPolicy(quiet_start="00:00",quiet_end="00:00"),
+              "speech_manager":type("Speech",(),{"current":None})()}
+        for name,value in {**base,**values}.items():
+            ctx=patch.object(core,name,value);ctx.start();self.addCleanup(ctx.stop)
+        ctx=patch.object(core.memory,"add_event");ctx.start();self.addCleanup(ctx.stop)
 
-
-class IdlePlaybackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_cancelled_reminder_restores_idle_without_hiding_other_work(self):
+    async def test_cancelled_remark_restores_idle_without_hiding_other_work(self):
         async def fail(*_args,**_kwargs):
             core._agent_state="speaking"
             raise RuntimeError("synthetic activity cancellation")
-        hub=type("Hub",(),{"send_roles":AsyncMock(),"role_count":lambda *_:1})()
-        policy=IdlePolicy(quiet_start="00:00",quiet_end="00:00")
-        with patch.object(core,"TTS_ENABLED",True),patch.object(core,"idle_policy",policy), \
-             patch.object(core,"_agent_state","idle"),patch.object(core,"_speak_reply",side_effect=fail), \
-             patch.object(core,"_proactive_pending",set()),patch.object(core,"hub",hub), \
-             patch.object(core,"speech_manager",type("Speech",(),{"current":None})()), \
-             patch.object(core,"chat_lock",asyncio.Lock()),patch.object(core,"voice_capture",CaptureState()), \
-             patch.object(core.memory,"add_event"):
-            await core._proactive_idle(650)
-            self.assertEqual(core._agent_state,"idle")
-            self.assertFalse(core._proactive_pending)
+        self.patches(_speak_reply=fail,_compose_line=AsyncMock(return_value=(None,"unavailable")))
+        await core._speak_moment(Moment("return",4000))
+        self.assertEqual(core._agent_state,"idle")
+        self.assertFalse(core._proactive_pending)
+        self.assertTrue(core.moment_policy.allow()[0])
 
-    async def test_same_reminder_all_parts_and_ack_retries_are_allowed(self):
-        policy=IdlePolicy(quiet_start="00:00",quiet_end="00:00")
-        hub=type("Hub",(),{"send_roles":AsyncMock(),"role_count":lambda *_:1})()
-        with patch.object(core,"idle_policy",policy),patch.object(core,"hub",hub), \
-             patch.object(core,"_idle_seconds_now",return_value=650), \
-             patch.object(core,"_agent_state","idle"),patch.object(core,"voice_capture",CaptureState()), \
-             patch.object(core,"chat_lock",asyncio.Lock()),patch.object(core,"broadcast_state",AsyncMock()):
-            payload={"requestId":"proactive-idle","utteranceId":"one-reminder","partIndex":0,"partCount":2}
-            await core._broadcast_speak(payload)
-            core._agent_state="speaking"
-            await core._broadcast_speak(dict(payload,partIndex=1))
-            await core._broadcast_speak(dict(payload,partIndex=1))
-            self.assertEqual(hub.send_roles.await_count,3)
-            self.assertFalse(policy.decide(650)[0])
-            with self.assertRaises(RuntimeError):
-                await core._broadcast_speak(dict(payload,utteranceId="another-reminder"))
+    async def test_all_parts_and_ack_retries_are_allowed(self):
+        self.patches(broadcast_state=AsyncMock())
+        payload={"requestId":"proactive-moment","utteranceId":"one","partIndex":0,"partCount":2}
+        await core._broadcast_speak(payload)
+        core._agent_state="speaking"
+        await core._broadcast_speak(dict(payload,partIndex=1))
+        await core._broadcast_speak(dict(payload,partIndex=1))
+        self.assertEqual(self.hub.send_roles.await_count,3)
 
-    async def test_activity_or_quiet_hours_cancels_remaining_parts(self):
-        policy=IdlePolicy(quiet_start="00:00",quiet_end="00:00")
-        hub=type("Hub",(),{"send_roles":AsyncMock(),"role_count":lambda *_:1})()
-        with patch.object(core,"idle_policy",policy),patch.object(core,"hub",hub), \
-             patch.object(core,"_idle_seconds_now",return_value=650) as idle, \
-             patch.object(core,"_agent_state","idle"),patch.object(core,"voice_capture",CaptureState()), \
-             patch.object(core,"chat_lock",asyncio.Lock()),patch.object(core,"broadcast_state",AsyncMock()):
-            payload={"requestId":"proactive-idle","utteranceId":"activity-case","partIndex":0,"partCount":2}
-            await core._broadcast_speak(payload)
-            idle.return_value=0
+    async def test_user_talking_cancels_remaining_parts(self):
+        self.patches(broadcast_state=AsyncMock())
+        payload={"requestId":"proactive-moment","utteranceId":"one","partIndex":0,"partCount":2}
+        await core._broadcast_speak(payload)
+        async with self.lock:
             with self.assertRaises(RuntimeError):
                 await core._broadcast_speak(dict(payload,partIndex=1))
-            idle.return_value=650
-            with patch.object(policy,"in_quiet_hours",return_value=True):
-                with self.assertRaises(RuntimeError):
-                    await core._broadcast_speak(dict(payload,partIndex=1))
-            self.assertEqual(hub.send_roles.await_count,1)
+        core.voice_capture.phase="recording"
+        with self.assertRaises(RuntimeError):
+            await core._broadcast_speak(dict(payload,partIndex=1))
+        self.assertEqual(self.hub.send_roles.await_count,1)
+
+    async def test_nothing_to_say_stays_silent_and_does_not_count(self):
+        speak=AsyncMock(return_value=True)
+        self.patches(_speak_reply=speak,_compose_line=AsyncMock(return_value=(None,"model")))
+        await core._speak_moment(Moment("return",4000))
+        speak.assert_not_awaited()
+        self.assertTrue(core.moment_policy.allow()[0])
+
+    async def test_switch_off_and_busy_never_reach_the_model(self):
+        compose=AsyncMock();self.patches(_compose_line=compose)
+        with patch.object(core,"_proactive_enabled",return_value=False):
+            await core._companion_tick(4000);await core._companion_tick(0)
+        async with self.lock:
+            await core._companion_tick(4000);await core._companion_tick(0)
+        compose.assert_not_awaited()

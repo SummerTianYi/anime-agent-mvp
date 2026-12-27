@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import patch, AsyncMock
 from agent_core.actions import ActionLedger, args_hash
 from agent_core import main as core
-from agent_core.proactive import IdlePolicy
 from agent_core.tools import read_file, write_file
 from agent_core.agent_loop import run_agent_loop
 from agent_core.mcp_host import McpServer
@@ -61,19 +60,14 @@ class AdversarialTests(unittest.IsolatedAsyncioTestCase):
             result=write_file(str(Path(tmp)/"out.txt"),"verified")
             self.assertTrue(result["verified_readback"]);self.assertEqual(len(result["sha256"]),64)
 
-    async def test_idle_preplayback_activity_or_busy_prevents_audio_without_llm(self):
-        policy=IdlePolicy(quiet_start="00:00",quiet_end="00:00")
+    async def test_own_remark_never_plays_over_a_busy_user_and_needs_no_llm(self):
         hub=SimpleNamespace(role_count=lambda *_:1,send_roles=AsyncMock())
-        with patch.object(core,"idle_policy",policy),patch.object(core,"hub",hub), \
-             patch.object(core,"_idle_seconds_now",return_value=0),patch.object(core,"provider") as model, \
-             patch.object(core,"broadcast_state",AsyncMock()),patch.object(core,"chat_lock",asyncio.Lock()):
-            with self.assertRaises(RuntimeError):await core._broadcast_speak({"requestId":"proactive-idle"})
-            hub.send_roles.assert_not_called();self.assertEqual(model.mock_calls,[])
         for state in ("thinking","listening"):
-            with patch.object(core,"idle_policy",policy),patch.object(core,"hub",hub), \
-                 patch.object(core,"_idle_seconds_now",return_value=600),patch.object(core,"_agent_state",state), \
+            with patch.object(core,"hub",hub),patch.object(core,"provider") as model, \
+                 patch.object(core,"_agent_state",state),patch.object(core,"broadcast_state",AsyncMock()), \
                  patch.object(core,"chat_lock",asyncio.Lock()):
-                with self.assertRaises(RuntimeError):await core._broadcast_speak({"requestId":"proactive-idle"})
+                with self.assertRaises(RuntimeError):await core._broadcast_speak({"requestId":"proactive-moment"})
+                self.assertEqual(model.mock_calls,[])
         hub.send_roles.assert_not_called()
 
     async def test_mcp_timeout_does_not_reuse_jsonrpc_id(self):

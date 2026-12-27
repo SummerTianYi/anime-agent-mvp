@@ -55,7 +55,7 @@ class ProviderResponseReviewTests(fixture.IndependentReviewTests):
         self.assertEqual(self.book.records, before)
         self.assertEqual(self.effects, effects)
         self.assertEqual(len(self.wire_requests), 1)
-        self.assertIn("模型答复未能完成", self.latest_reply())
+        self.assertIn("再说一次", self.latest_reply())
         self.assertTrue(self.errors())
         self.assertNotIn("Traceback", " ".join(self.errors()))
         self.assertNotIn("DO_NOT_LEAK", " ".join(self.errors()))
@@ -72,7 +72,7 @@ class ProviderResponseReviewTests(fixture.IndependentReviewTests):
                         "requests": len(self.wire_requests), "reply": self.latest_reply(),
                         "actions": len(self.book.records), "effects": len(self.effects)}, ensure_ascii=False))
                     self.assertEqual(len(self.wire_requests), 1, "protocol error became unsupported-tools fallback")
-                    self.assertIn("模型答复未能完成", self.latest_reply())
+                    self.assertIn("再说一次", self.latest_reply())
                     self.assertEqual(self.effects, [])
                     self.assertEqual(self.book.records, {})
 
@@ -103,7 +103,7 @@ class ProviderResponseReviewTests(fixture.IndependentReviewTests):
                 self.core.provider = self.provider(dialect, [error, response(dialect, chat_text("伪正常补答"))])
                 await self.chat("请处理独立合成审查任务", "argument-http-" + dialect)
                 self.assertEqual(len(self.wire_requests), 1)
-                self.assertIn("模型答复未能完成", self.latest_reply())
+                self.assertIn("再说一次", self.latest_reply())
                 self.assertEqual(self.book.records, {})
                 self.assertEqual(self.effects, [])
 
@@ -177,7 +177,7 @@ class ProviderResponseReviewTests(fixture.IndependentReviewTests):
         observed._request.__func__.__globals__["hashlib"] = hashlib
         self.core.provider = observed
         await self.chat("天依，来聊音乐", "observer-surrogate")
-        self.assertIn("模型答复未能完成", self.latest_reply())
+        self.assertIn("再说一次", self.latest_reply())
         self.assertEqual(len(record["calls"]), 1)
         self.assertEqual(len(ledger["attempts"]), 1)
         self.assertEqual(record["calls"][0]["response_parse_error"], "UnicodeEncodeError")

@@ -132,7 +132,7 @@ func _run() -> void:
 		_fail("status tag must hide when idle and online")
 		return
 	ui.on_core_status("offline")
-	if not ui.status_tag.visible or not str(ui.status_tag_label.text).contains("没连上"):
+	if not ui.status_tag.visible or not str(ui.status_tag_label.text).contains("断开"):
 		_fail("status tag must report offline")
 		return
 	ui.on_core_status("online")

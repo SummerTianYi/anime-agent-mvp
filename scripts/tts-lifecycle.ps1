@@ -113,6 +113,21 @@ function Start-OwnedTts {
     return $process
 }
 
+function Start-AgentTtsEarly {
+    # Called under the startup lock, right after the avatar was launched. The
+    # session supervisor adopts this process later; it never starts a second.
+    try {
+        if (-not (Initialize-AgentTts)) { return $false }
+        $state = Get-TtsState
+        if ($state.Processes.Count -or $state.ListenerPid) { return $false }
+        $null = Start-OwnedTts
+        return $true
+    } catch {
+        Write-Warning "Early voice start skipped: $_"
+        return $false
+    }
+}
+
 function Test-TtsWatchHeartbeat($Ack, [long]$NowTicks=[DateTime]::UtcNow.Ticks) {
     if (-not $Ack.heartbeatTicks) { return $false }
     $age=[TimeSpan]::FromTicks($NowTicks-[long]$Ack.heartbeatTicks).TotalSeconds

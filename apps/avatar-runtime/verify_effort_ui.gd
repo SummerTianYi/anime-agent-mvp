@@ -80,14 +80,14 @@ func _run() -> void:
 		_fail("expected standard to be queued for next message")
 		return
 
-	# 6) 发送路径携带档位（离线时走尚未连接提示，但档位值保持在发送参数上）
+	# 6) 发送路径携带档位（离线时如实提示，句子留在输入框里，档位值不变）
 	ui.chat_input.text = "在吗"
 	ui._send_current_message()
 	if str(ui.effort_level) != "standard":
 		_fail("effort level mutated by send")
 		return
-	if not str(ui.chat_status.text).contains("尚未连接"):
-		_fail("offline send path did not report connection state")
+	if not str(ui.chat_status.text).contains("还没连上") or str(ui.chat_input.text) != "在吗":
+		_fail("offline send must report the state and keep the sentence")
 		return
 
 	DirAccess.remove_absolute(prefs_path)

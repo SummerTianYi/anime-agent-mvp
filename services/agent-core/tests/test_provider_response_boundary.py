@@ -143,7 +143,7 @@ class ProviderResponseBoundaryTests(fixture.IndependentReviewTests):
             await self.chat('请处理合成任务', 'bad-' + dialect)
             self.assertEqual(self.book.records, before)
             self.assertEqual(self.effects, [])
-            self.assertIn('模型答复未能完成', self.latest_reply())
+            self.assertIn('我没敢用', self.latest_reply())
             self.assertNotIn('Mock', self.latest_reply())
             self.assertEqual(len(self.wire_requests), 1)
 
@@ -157,7 +157,7 @@ class ProviderResponseBoundaryTests(fixture.IndependentReviewTests):
                 self.assertEqual(self.book.records, before)
                 self.assertEqual(self.effects, [])
                 self.assertEqual(len(self.wire_requests), 1)
-                self.assertIn('模型答复未能完成', self.latest_reply())
+                self.assertIn('我没敢用', self.latest_reply())
 
     async def test_schema_invalid_tail_prevents_front_half_proposal(self):
         for dialect in ('openai', 'anthropic'):

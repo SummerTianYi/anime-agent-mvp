@@ -195,13 +195,16 @@ class McpHost:
             parts = _resolve_command(_split_command(command))
             if not parts:
                 continue
-            server = McpServer(name=name, command=parts)
+            self.servers[name] = McpServer(name=name, command=parts)
+
+        async def bring_up(server: McpServer) -> None:
             try:
                 await server.start()
-                self.servers[name] = server
             except Exception as exc:  # noqa: BLE001 - one bad server must not kill the core
                 server.error = str(exc)[:200]
-                self.servers[name] = server
+
+        # Independent processes: waiting for each in turn only adds up.
+        await asyncio.gather(*(bring_up(server) for server in list(self.servers.values())))
 
     def tool_entries(self) -> list[tuple[str, str, dict]]:
         """(qualified_name, description, inputSchema) across all servers."""

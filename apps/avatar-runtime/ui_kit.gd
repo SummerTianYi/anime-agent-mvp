@@ -57,6 +57,7 @@ const DEFAULT_PREFS := {
 	"status_tag": true,
 	"subtitles": true,
 	"default_effort": "deep",
+	"voice_auto_send": true,
 	"dev_mode": false,
 }
 const STAR := [

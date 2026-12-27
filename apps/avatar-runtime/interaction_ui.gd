@@ -123,6 +123,16 @@ var status_tag_label: Label = null
 var status_tag_dot: Label = null
 var agent_state := "idle"
 var core_state := "offline"
+var core_seen := false
+
+# 她记得的事：来自 Core 的 memory.list.response，这里只显示和转发修改
+var memories: Array = []
+var memories_loaded := false
+var memory_problem := ""
+var memory_editing := 0
+var memory_forgetting := 0
+var journal_memory_page: VBoxContainer = null
+var proactive_on := true
 
 var sessions: Array = []
 var current_conversation_id := -1
@@ -279,7 +289,7 @@ func on_chat_history(conversation_id: int, messages: Array) -> void:
 	for item in messages:
 		if not (item is Dictionary):
 			continue
-		var role: String = {"user":"你", "task_receipt":"操作回执", "memory_receipt":"记忆回执"}.get(str(item.get("role", "")), "洛天依")
+		var role := "你" if str(item.get("role", "")) == "user" else "洛天依"
 		_append_bubble(role, str(item.get("text", "")), _short_time(str(item.get("createdAt", ""))))
 	_show_pending_card()
 	_scroll_to_bottom()
@@ -468,6 +478,7 @@ func on_core_status(next_state: String) -> void:
 	if next_state == core_state:
 		return
 	core_state = next_state
+	core_seen = core_seen or next_state == "online"
 	_refresh_header_status()
 	_update_status_tag()
 
@@ -478,7 +489,7 @@ func _refresh_header_status() -> void:
 	var text: String = STATE_TEXT.get(agent_state, "在听你说")
 	var color := COLOR_OK
 	if core_state in ["offline", "connecting"]:
-		text = "还没连上，稍等一下"
+		text = "刚断开，正在重新连" if core_seen else "正在醒过来…"
 		color = Color("#9AA3B5")
 	elif _current_pending().size() > 0:
 		text = "在等你点头"
@@ -576,7 +587,7 @@ func _update_status_tag() -> void:
 	var text := ""
 	var color: Color = kit.c("accent_soft")
 	if core_state in ["offline", "connecting"]:
-		text = "还没连上 Core"
+		text = "刚断开，正在重新连" if core_seen else "正在醒过来…"
 		color = Color("#9AA3B5")
 	elif TAG_TEXT.has(agent_state):
 		text = TAG_TEXT[agent_state]
@@ -796,7 +807,7 @@ func _answer_permission(card: Control, reply: String, receipt: String) -> void:
 	if not is_instance_valid(card) or card.has_meta("answered"):
 		return
 	if core_state in ["offline", "connecting"]:
-		chat_status.text = "还没连上 Core，等连上了再回答她吧"
+		chat_status.text = "还没连上她，等连上了再回答吧"
 		return
 	if not _send_text(reply):
 		return
@@ -1074,7 +1085,7 @@ func _build_journal() -> void:
 	_margins(tabs_margin, 18, 0, 12, 0)
 	tabs_margin.mouse_filter = Control.MOUSE_FILTER_STOP
 	_drag_handle(tabs_margin, journal_window)
-	for tab in [["conv", "我们的对话"], ["days", "我们的日子"]]:
+	for tab in [["conv", "我们的对话"], ["memory", "她记得的事"], ["days", "我们的日子"]]:
 		var button := _ribbon_tab(str(tab[1]), _show_journal_tab.bind(str(tab[0])))
 		journal_tab_buttons[str(tab[0])] = button
 		tabs.add_child(button)
@@ -1117,6 +1128,13 @@ func _build_journal() -> void:
 	days_scroll.add_child(journal_days_page)
 	days_scroll.name = "DaysScroll"
 	pages.add_child(days_scroll)
+	var memory_scroll := ScrollContainer.new()
+	memory_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	journal_memory_page = VBoxContainer.new()
+	journal_memory_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	journal_memory_page.add_theme_constant_override("separation", 8)
+	memory_scroll.add_child(journal_memory_page)
+	pages.add_child(memory_scroll)
 	right.add_child(pages)
 	row.add_child(right)
 
@@ -1129,8 +1147,166 @@ func _show_journal_tab(tab: String) -> void:
 		return
 	journal_conv_page.visible = tab == "conv"
 	journal_days_page.get_parent().visible = tab == "days"
+	journal_memory_page.get_parent().visible = tab == "memory"
+	if tab in ["memory", "days"] and avatar.has_method("request_memories"):
+		avatar.request_memories()
 	if tab == "days":
 		_render_days_page()
+	elif tab == "memory":
+		memory_editing = 0
+		memory_forgetting = 0
+		_render_memory_page()
+
+
+func on_memories(items: Array, problem: String = "") -> void:
+	memories = items
+	memories_loaded = true
+	memory_problem = problem
+	if journal_window == null or not journal_window.visible:
+		return
+	# A push from Core must not wipe a sentence the user is rewriting.
+	if journal_tab == "memory" and memory_editing == 0:
+		_render_memory_page()
+	elif journal_tab == "days":
+		_render_days_page()
+
+
+func on_companion_settings(proactive: bool) -> void:
+	proactive_on = proactive
+	if settings_window != null and settings_window.visible and settings_section == "care":
+		_render_settings()
+
+
+func _render_memory_page() -> void:
+	if journal_memory_page == null:
+		return
+	for child in journal_memory_page.get_children():
+		journal_memory_page.remove_child(child)
+		child.queue_free()
+	if not memory_problem.is_empty():
+		var warning: Label = kit.label(memory_problem, 13, "accent")
+		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		journal_memory_page.add_child(warning)
+	var groups := {"约好的和快到的": [], "你最近的事": [], "关于你": []}
+	for item in memories:
+		if item is Dictionary:
+			groups[_memory_group(item)].append(item)
+	for group_name in groups:
+		if groups[group_name].is_empty():
+			continue
+		journal_memory_page.add_child(kit.label("♪ " + group_name, 13, "text2", true))
+		for item in groups[group_name]:
+			journal_memory_page.add_child(_memory_row(item))
+	if memories.is_empty():
+		var empty: Label = kit.label("还没有记下什么，多和她聊聊就有了。" if memories_loaded else "正在翻她的小本子…", 14, "text3")
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.custom_minimum_size = Vector2(0.0, 120.0)
+		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		journal_memory_page.add_child(empty)
+	var note: Label = kit.label("她会自己从聊天里记下这些，记错了可以改，不想让她记着就让她忘掉。密码、证件号这类她从来不记。", 12, "text3")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	journal_memory_page.add_child(note)
+
+
+func _memory_group(item: Dictionary) -> String:
+	var kind := str(item.get("kind", "fact"))
+	if kind == "fact":
+		return "关于你"
+	return "你最近的事" if bool(item.get("past", false)) or _text_or_empty(item.get("dueOn")).is_empty() and kind == "event" else "约好的和快到的"
+
+
+func _text_or_empty(value: Variant) -> String:
+	return "" if value == null else str(value)
+
+
+func _memory_row(item: Dictionary) -> Control:
+	var id := int(item.get("id", 0))
+	var card := PanelContainer.new()
+	card.name = "memory_%d" % id
+	var style: StyleBoxFlat = kit.box("panel2", 14.0, "accent_soft" if id in [memory_editing, memory_forgetting] else "line", 1)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 10.0
+	style.content_margin_top = 9.0
+	style.content_margin_bottom = 9.0
+	card.add_theme_stylebox_override("panel", style)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	card.add_child(row)
+	if id == memory_editing:
+		var field := LineEdit.new()
+		field.name = "MemoryField"
+		field.text = str(item.get("text", ""))
+		field.max_length = 200
+		field.custom_minimum_size = Vector2(0.0, 36.0)
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var save := func() -> void: _save_memory(id, field.text)
+		field.text_submitted.connect(func(_t: String) -> void: save.call())
+		row.add_child(field)
+		row.add_child(_primary_button("改好了", save))
+		row.add_child(_ghost_button("算了", func() -> void:
+			memory_editing = 0
+			_render_memory_page()))
+		field.ready.connect(func() -> void:
+			field.grab_focus()
+			field.caret_column = field.text.length())
+		return card
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 2)
+	var text: Label = kit.label(str(item.get("text", "")), 15, "text")
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.add_child(text)
+	var due := _text_or_empty(item.get("dueOn"))
+	var saved := _text_or_empty(item.get("savedOn"))
+	var caption := _short_date(due) if not due.is_empty() else ("%s记下的" % _short_date(saved) if not saved.is_empty() else "")
+	if not caption.is_empty():
+		words.add_child(kit.label(caption, 12, "text3"))
+	row.add_child(words)
+	if id == memory_forgetting:
+		row.add_child(kit.label("真的忘掉吗？", 13, "text2"))
+		row.add_child(_danger_button("忘掉", func() -> void:
+			memory_forgetting = 0
+			_tell_memory(avatar.has_method("forget_memory") and avatar.forget_memory(id))))
+		row.add_child(_ghost_button("留着", func() -> void:
+			memory_forgetting = 0
+			_render_memory_page()))
+	else:
+		row.add_child(_link_button("改", func() -> void:
+			memory_editing = id
+			memory_forgetting = 0
+			_render_memory_page()))
+		row.add_child(_link_button("忘掉", func() -> void:
+			memory_forgetting = id
+			memory_editing = 0
+			_render_memory_page()))
+	return card
+
+
+func _save_memory(id: int, text: String) -> void:
+	var cleaned := text.strip_edges()
+	if cleaned.is_empty():
+		return
+	memory_editing = 0
+	_tell_memory(avatar.has_method("edit_memory") and avatar.edit_memory(id, cleaned))
+
+
+func _tell_memory(sent: bool) -> void:
+	memory_problem = "" if sent else "还没连上她，这次没有改成。"
+	_render_memory_page()
+
+
+func _short_date(iso: String) -> String:
+	var parts := iso.split("-")
+	if parts.size() < 3:
+		return iso
+	var today := Time.get_date_dict_from_system()
+	var text := "%d 月 %d 日" % [int(parts[1]), int(parts[2])]
+	return text if int(parts[0]) == int(today.year) else "%d 年 %s" % [int(parts[0]), text]
+
+
+func _days_to_date(iso: String) -> int:
+	var today := Time.get_unix_time_from_datetime_string(Time.get_date_string_from_system() + "T00:00:00")
+	return int(round((Time.get_unix_time_from_datetime_string(iso + "T00:00:00") - today) / 86400.0))
 
 
 func _refresh_history_list(filter: String = "") -> void:
@@ -1322,10 +1498,18 @@ func _render_days_page() -> void:
 		items.append({"m": int(earliest.month), "d": int(earliest.day), "t": "第一段留存对话的纪念日", "s": "%d 年 · 手帐里最早的一页" % int(earliest.year)})
 	for item in items:
 		item["left"] = _days_until(int(item["m"]), int(item["d"]))
+	for memory_item in memories:
+		var due := _text_or_empty(memory_item.get("dueOn"))
+		if due.is_empty() or bool(memory_item.get("past", false)):
+			continue
+		var parts := due.split("-")
+		if parts.size() == 3:
+			items.append({"m": int(parts[1]), "d": int(parts[2]), "t": str(memory_item.get("text", "")),
+				"s": "约好的" if str(memory_item.get("kind", "")) == "promise" else "你跟她说过的", "left": _days_to_date(due)})
 	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["left"]) < int(b["left"]))
 	for item in items:
 		journal_days_page.add_child(_day_row(item))
-	var note: Label = kit.label("只显示真实留存的数据；你的生日和约定，等她能记录后会出现在这里。", 12, "text3")
+	var note: Label = kit.label("聊天时说过的考试、出门、约定，她记下后会自己出现在这里。", 12, "text3")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	journal_days_page.add_child(note)
 
@@ -1388,7 +1572,9 @@ func _day_row(item: Dictionary) -> Control:
 	var what := VBoxContainer.new()
 	what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	what.alignment = BoxContainer.ALIGNMENT_CENTER
-	what.add_child(kit.label(str(item["t"]), 16, "text"))
+	var day_title: Label = kit.label(str(item["t"]), 16, "text")
+	day_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	what.add_child(day_title)
 	what.add_child(kit.label(str(item["s"]), 12, "text3"))
 	row.add_child(what)
 	var left: Label = kit.label("就是今天！" if int(item["left"]) == 0 else "还有 %d 天" % int(item["left"]), 14, "gold" if soon else "text2")
@@ -1512,13 +1698,23 @@ func _render_settings() -> void:
 			_settings_row("闪光动效", "关掉后界面更安静，也更省电", _pref_switch("sparkles"))
 		"care":
 			_settings_heading("陪伴")
+			var proactive := KIT_SCRIPT.Switch.new(kit, proactive_on)
+			proactive.name = "proactive"
+			proactive.toggled.connect(func(on: bool) -> void:
+				if avatar.has_method("set_proactive") and avatar.set_proactive(on):
+					proactive_on = on
+				else:
+					proactive.set_pressed_no_signal(proactive_on)
+					proactive.queue_redraw())
+			_settings_row("她会主动找你说话", "你回来的时候、坐太久的时候、约好的日子到了，她会自己开口；没什么可说就安安静静陪着", proactive)
+			_settings_row("她记得的事", "看看她记下了什么，记错的可以改，也可以让她忘掉", _ghost_button("翻开看看", func() -> void:
+				_close_settings()
+				_open_history_page("memory")))
 			_settings_row("说话时头顶出字幕", "聊天框收起时，她说的话会出现在头顶，说完自动淡出", _pref_switch("subtitles"))
 			_settings_row("脚边的状态小标签", "她在想、在做事、在说话，或者没连上时显示一行小字", _pref_switch("status_tag"))
-			var note: Label = kit.label("提醒、免打扰等主动陪伴的开关在 Core 的配置里（.env），这里暂时不重复放。", 12, "text3")
-			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_settings_block(note)
 		"chat":
 			_settings_heading("对话")
+			_settings_row("说完直接发给她", "松开麦克风，识别出来的话直接发出去；关掉就先填进输入框，由你检查后再发", _pref_switch("voice_auto_send"))
 			var effort_box := VBoxContainer.new()
 			effort_box.add_theme_constant_override("separation", 8)
 			effort_box.add_child(_setting_text("默认思考强度", "每次打开从这一档开始；聊天时也能在输入框下面临时换"))
@@ -1920,7 +2116,7 @@ func _build_composer() -> Control:
 	recording_strip.visible = false
 	row.add_child(recording_strip)
 
-	voice_button = _icon_button("mic", "按住说话，松开后转成文字", _on_voice_pressed, 40.0)
+	voice_button = _icon_button("mic", "按住说话", _on_voice_pressed, 40.0)
 	voice_button.pressed.disconnect(_on_voice_pressed)
 	voice_button.button_down.connect(_on_voice_down)
 	voice_button.button_up.connect(_on_voice_up)
@@ -2017,38 +2213,34 @@ func _build_interaction() -> void:
 	box.add_child(title_row)
 	box.add_child(KIT_SCRIPT.Rule.new(kit))
 
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	for action in [
-		["思考", "avatar.think"], # Codex: approved thinking reference v1.
-		["倾听动作（样片）", "avatar.listen"],
-		["旋转动作（样片）", "avatar.pirouette"],
-		["挥手", "avatar.wave"],
-		["点头", "avatar.nod"],
-		["打招呼", "avatar.greet"],
-		["转身", "avatar.turn_right"],
-		["回到正面", "avatar.reset"],
-		["微笑", "avatar.smile"],
-		["眨眼", "avatar.blink"],
-		["惊讶", "avatar.surprised"],
-		["生气", "avatar.angry"],
-		["流泪", "avatar.tears"],
+	for section in [
+		["陪陪她", 2, [["摸摸头", "touch:head"], ["戳一戳", "touch:poke"]]],
+		["动一动", 3, [["打招呼", "avatar.greet"], ["挥挥手", "avatar.wave"], ["点点头", "avatar.nod"],
+			["转个圈", "avatar.pirouette"], ["想一想", "avatar.think"], ["听你说", "avatar.listen"]]],
+		["换个表情", 3, [["笑一笑", "avatar.smile"], ["眨个眼", "avatar.wink"], ["害羞", "avatar.shy"],
+			["吓一跳", "avatar.surprised"], ["生气", "avatar.angry"], ["哭哭", "avatar.tears"]]],
 	]:
-		var action_button := Button.new()
-		action_button.text = str(action[0])
-		action_button.focus_mode = Control.FOCUS_NONE
-		action_button.custom_minimum_size = Vector2(0.0, 36.0)
-		action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		action_button.add_theme_font_size_override("font_size", 14)
-		action_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		action_button.pressed.connect(_run_action.bind(str(action[1])))
-		grid.add_child(action_button)
-	box.add_child(grid)
-	var hint: Label = kit.label("动作会立即在她身上执行", 12, "text3")
+		box.add_child(kit.label("♪ " + str(section[0]), 13, "text2", true))
+		var grid := GridContainer.new()
+		grid.columns = int(section[1])
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 8)
+		for action in section[2]:
+			var action_button := Button.new()
+			action_button.text = str(action[0])
+			action_button.focus_mode = Control.FOCUS_NONE
+			action_button.custom_minimum_size = Vector2(0.0, 36.0)
+			action_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			action_button.add_theme_font_size_override("font_size", 14)
+			action_button.pressed.connect(_run_action.bind(str(action[1])))
+			grid.add_child(action_button)
+		box.add_child(grid)
+	var hint: Label = kit.label("也可以直接来：在她头上来回摸一摸，\n或者点一下她的脸。右键拖动能让她转身。", 12, "text3")
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(hint)
+	var front := _link_button("让她转回正面", _run_action.bind("avatar.reset"))
+	front.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(front)
 	add_child(interaction_panel)
 
 
@@ -2102,8 +2294,6 @@ func _append_bubble(role: String, text: String, time_text: String, foreground: b
 	_margins(pad, 14, 9, 14, 10)
 	var bubble_box := VBoxContainer.new()
 	bubble_box.add_theme_constant_override("separation", 3)
-	if role in ["操作回执", "记忆回执"]:
-		bubble_box.add_child(kit.label(role, 12, "accent"))
 	var label: Label = kit.label(text, 15, "me_text" if is_user else "her_text")
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var label_min_width := maxf(40.0, minf(kit.text_width(text, 15) + 2.0, MAX_BUBBLE_TEXT))
@@ -2571,6 +2761,10 @@ func _visible_panels() -> Array:
 	return panels
 
 
+func has_open_panel() -> bool:
+	return not _visible_panels().is_empty()
+
+
 func is_pointer_over_ui(pointer: Vector2) -> bool:
 	var local_pointer := pointer - canvas_origin
 	for panel in _visible_panels():
@@ -2596,6 +2790,9 @@ func _on_backdrop_input(event: InputEvent) -> void:
 
 
 func _run_action(action_name: String) -> void:
+	if action_name.begins_with("touch:"):
+		avatar.touch(action_name.trim_prefix("touch:"))
+		return
 	avatar.handle_agent_event(action_name)
 
 
@@ -2620,6 +2817,12 @@ func _send_text(text: String) -> bool:
 		return false
 	if text.is_empty():
 		return false
+	if avatar.has_method("_core_connected") and not avatar._core_connected():
+		chat_status.text = "还没连上她，这句先留在输入框里。"
+		if chat_input.text.strip_edges().is_empty():
+			chat_input.text = text
+			_sync_send_button()
+		return false
 	add_message("你", text)
 	_reset_tool_activity()
 	avatar.send_chat_message(text, effort_level)
@@ -2627,7 +2830,7 @@ func _send_text(text: String) -> bool:
 
 
 func _on_voice_pressed() -> void:
-	chat_status.text = "按住麦克风说话，松开后转成文字"
+	chat_status.text = _voice_tip()
 
 
 func _on_voice_down() -> void:
@@ -2664,8 +2867,12 @@ func on_voice_state(next_state: String) -> void:
 			chat_status.text = "正在识别语音……"
 			_show_recording("正在把你说的话变成文字…")
 		_:
-			chat_status.text = voice_hint if not voice_hint.is_empty() else "按住麦克风说话，松开后文字会填进输入框"
+			chat_status.text = voice_hint if not voice_hint.is_empty() else _voice_tip()
 			_show_recording("")
+
+
+func _voice_tip() -> String:
+	return "按住麦克风说话，松开就发给她" if bool(kit.pref("voice_auto_send")) else "按住麦克风说话，松开后填进输入框"
 
 
 func on_voice_hint(text: String) -> void:
@@ -2678,10 +2885,14 @@ func on_voice_transcript(text: String) -> void:
 	if chat_input == null:
 		return
 	_show_recording("")
+	# A half-typed sentence stays where it is; only the spoken one goes out.
+	if bool(kit.pref("voice_auto_send")) and not text.strip_edges().is_empty() and _send_text(text.strip_edges()):
+		on_voice_hint(_voice_tip())
+		return
 	chat_input.text = text
 	_sync_send_button()
 	chat_input.grab_focus()
-	on_voice_hint("请确认转写内容后发送")
+	on_voice_hint("看看对不对，没问题就发给她")
 
 
 func _set_passthrough(enabled: bool) -> void:

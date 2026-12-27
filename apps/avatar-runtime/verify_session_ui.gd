@@ -64,7 +64,7 @@ func _run() -> void:
 		_fail("cancel did not close dialog")
 		return
 
-	# 5) 确认删除：请求到达 runtime（离线时显示尚未连接错误即证明调用已发生）
+	# 5) 确认删除：请求到达 runtime（离线时显示还没连上即证明调用已发生）
 	ui._on_delete_session_pressed()
 	if ui.delete_overlay == null:
 		_fail("dialog did not reopen")
@@ -73,7 +73,7 @@ func _run() -> void:
 	if ui.delete_overlay != null:
 		_fail("confirm did not close dialog")
 		return
-	if not str(ui.chat_status.text).contains("尚未连接"):
+	if not str(ui.chat_status.text).contains("还没连上"):
 		_fail("confirm did not reach runtime request path")
 		return
 
@@ -111,7 +111,7 @@ func _run() -> void:
 	if ui.delete_overlay != null:
 		_fail("card delete confirm did not close dialog")
 		return
-	if not str(ui.chat_status.text).contains("尚未连接"):
+	if not str(ui.chat_status.text).contains("还没连上"):
 		_fail("card delete confirm did not reach runtime request path")
 		return
 	if int(ui._pending_delete_id) != -1:

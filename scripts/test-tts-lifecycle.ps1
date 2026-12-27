@@ -87,4 +87,17 @@ Case 'supervisor heartbeat cannot claim a hung watcher is alive' {
     Assert (-not (Test-TtsWatchHeartbeat @{heartbeatTicks=$now-[TimeSpan]::FromSeconds(46).Ticks} $now)) 'hung watcher accepted'
     Assert (-not (Test-TtsWatchHeartbeat @{} $now)) 'legacy ack accepted as heartbeat'
 }
+Case 'early voice start spawns once and never beside an existing one' {
+    function Initialize-AgentTts {return $true}
+    $script:spawned=0
+    function Start-OwnedTts {$script:spawned++; return [pscustomobject]@{Id=1}}
+    function Get-TtsState {return [pscustomobject]@{Processes=@();ListenerPid=0}}
+    Assert ((Start-AgentTtsEarly) -eq $true -and $script:spawned -eq 1) 'not started'
+    function Get-TtsState {return [pscustomobject]@{Processes=@(1);ListenerPid=0}}
+    Assert ((Start-AgentTtsEarly) -eq $false -and $script:spawned -eq 1) 'second instance started'
+    function Get-TtsState {throw 'Foreign TTS port owner; NOT touched'}
+    Assert ((Start-AgentTtsEarly 3>$null) -eq $false -and $script:spawned -eq 1) 'foreign owner ignored'
+    function Initialize-AgentTts {return $false}
+    Assert ((Start-AgentTtsEarly) -eq $false) 'disabled voice started'
+}
 Write-Host "TTS_LIFECYCLE_UNIT_PASS cases=$passed"

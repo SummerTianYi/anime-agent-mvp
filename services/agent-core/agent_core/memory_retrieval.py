@@ -73,8 +73,8 @@ def retrieve_relevant(query: str, stored: list[str], limit: int = 3) -> list[str
     """Rank candidate memories against a query; returns the relevant subset.
 
     Facts scoring at least half of the best score are returned (usually the
-    single best match). With zero lexical signal the first fact is returned
-    deterministically so an empty recall never looks like an error.
+    single best match). With zero lexical signal nothing is returned: an
+    unrelated memory is worse than none.
     """
     if not stored:
         return []
@@ -113,7 +113,7 @@ def retrieve_relevant(query: str, stored: list[str], limit: int = 3) -> list[str
 
     best = max(score for score, _ in scores)
     if best <= 0.0:
-        return [stored[0]]
+        return []
     picked = [
         stored[i]
         for score, i in sorted(scores, key=lambda pair: (-pair[0], pair[1]))

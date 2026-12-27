@@ -1,6 +1,15 @@
 extends SceneTree
 
 
+class OnlineAvatar extends Node:
+	func _core_connected() -> bool:
+		return true
+
+	func send_chat_message(_text: String, _effort: String = "") -> void:
+		pass
+
+
+
 func _init() -> void:
 	call_deferred("_run")
 
@@ -76,8 +85,13 @@ func _run() -> void:
 			return
 
 	# 5) 用户发新消息 -> 重置；下一个工具事件开新卡
+	# 离线时消息不会发出，所以这里换一个“已连上”的替身
+	var online := OnlineAvatar.new()
+	ui.avatar = online
 	ui.chat_input.text = "现在几点"
 	ui._send_current_message()
+	ui.avatar = runtime
+	online.free()
 	if ui.tool_card != null:
 		_fail("tool card not reset when user sends a new message")
 		return

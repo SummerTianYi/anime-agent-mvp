@@ -48,11 +48,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# zcode (2026-09-07): idle trigger policy (D 期收尾) — pure local logic, no LLM.
-from agent_core.proactive import IdlePolicy  # noqa: E402
+# When she speaks first — pure local logic, no provider involved.
+from agent_core.proactive_moments import MomentPolicy  # noqa: E402
 
 
-class IdlePolicyTests(unittest.TestCase):
+class MomentPolicyTests(unittest.TestCase):
     def test_startup_preserves_idle_opt_out_and_fixed_v1_interval(self):
         import os
         from unittest.mock import patch
@@ -67,38 +67,46 @@ class IdlePolicyTests(unittest.TestCase):
                 if enabled:
                     worker.return_value.start.assert_called_once()
                     self.assertEqual(record.call_args.args[0], "proactive.idle.enabled")
-                    self.assertEqual(record.call_args.args[1]["threshold"], 600.0)
+                    self.assertEqual(record.call_args.args[1]["threshold"], core.moment_policy.away_seconds)
                 else:
                     worker.assert_not_called()
                     record.assert_called_once_with("proactive.idle.disabled", {})
 
-    def test_not_idle_is_ignored_before_anything_else(self):
-        policy = IdlePolicy(threshold_seconds=600.0)
-        allowed, reason = policy.decide(idle_seconds=10.0, monotonic=0.0)
-        self.assertFalse(allowed)
-        self.assertEqual(reason, "not-idle")
+    def test_an_empty_chair_is_never_spoken_to(self):
+        policy = MomentPolicy()
+        for clock in range(0, 20000, 100):
+            self.assertIsNone(policy.observe(float(clock), clock))
 
-    def test_idle_but_quiet_hours_ignored(self):
-        policy = IdlePolicy(threshold_seconds=600.0, quiet_start="23:00", quiet_end="08:00")
-        allowed, reason = policy.decide(idle_seconds=3600.0, now=late_time(), monotonic=0.0)
-        self.assertFalse(allowed)
-        self.assertEqual(reason, "quiet-hours")
+    def test_quiet_hours_block_and_do_not_count(self):
+        policy = MomentPolicy()
+        self.assertEqual(policy.allow(late_time(), 0.0), (False, "quiet-hours"))
+        self.assertEqual(policy.allow(day_time(), 1.0), (True, ""))
 
-    def test_same_idle_episode_never_repeats(self):
-        policy = IdlePolicy(threshold_seconds=600.0, cooldown_seconds=300.0)
-        policy.mark_spoken(monotonic=0.0)
-        allowed, reason = policy.decide(idle_seconds=3600.0, now=day_time(), monotonic=100.0)
-        self.assertFalse(allowed)
-        self.assertEqual(reason, "already-reminded-this-idle")
+    def test_one_absence_is_greeted_once_and_the_next_one_again(self):
+        policy = MomentPolicy(away_seconds=1800)
+        policy.observe(1900, 1900)
+        moment = policy.observe(0, 1901)
+        self.assertEqual((moment.kind, moment.seconds), ("return", 1900))
+        self.assertIsNone(policy.observe(0, 1902))
+        policy.observe(2000, 5000)
+        self.assertEqual(policy.observe(1, 5001).kind, "return")
 
-    def test_new_episode_resets_even_inside_old_cooldown(self):
-        policy = IdlePolicy(threshold_seconds=600.0, cooldown_seconds=300.0)
-        policy.decide(idle_seconds=600, now=day_time(), monotonic=600)
-        policy.mark_spoken(monotonic=600)
-        policy.decide(idle_seconds=0, now=day_time(), monotonic=601)
-        allowed, reason = policy.decide(idle_seconds=600, now=day_time(), monotonic=1201)
-        self.assertTrue(allowed)
-        self.assertEqual(reason, "")
+    def test_long_work_is_mentioned_once_until_a_real_break(self):
+        policy = MomentPolicy(long_work_seconds=6000, short_break_seconds=300)
+        kinds = [m.kind for clock in range(0, 20001, 50) if (m := policy.observe(10, clock))]
+        self.assertEqual(kinds, ["long_work"])
+        policy.observe(400, 20100)
+        kinds = [m.kind for clock in range(20101, 27000, 50) if (m := policy.observe(10, clock))]
+        self.assertEqual(kinds, ["long_work"])
+
+    def test_cooldown_and_daily_cap(self):
+        policy = MomentPolicy(cooldown_seconds=100, daily_cap=2)
+        policy.mark_spoken(day_time(), 0.0)
+        self.assertEqual(policy.allow(day_time(), 50.0), (False, "cooldown"))
+        policy.mark_spoken(day_time(), 200.0)
+        self.assertEqual(policy.allow(day_time(), 900.0), (False, "daily-cap"))
+        tomorrow = time.struct_time((2026, 9, 7, 14, 0, 0, 0, 0, 0))
+        self.assertEqual(policy.allow(tomorrow, 900.0), (True, ""))
 
 
 def late_time():

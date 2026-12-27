@@ -201,7 +201,7 @@ class Spotter:
 class WakeAcknowledgementTests(unittest.TestCase):
     def run_wake(self, command, *, cancel_ack=False, cancel_transcript=None):
         order, events = [], []
-        async def speak(text, request_id):
+        async def speak(text, request_id, **_kwargs):
             order.append(('ack', text))
             if cancel_ack: core.cancel_utterance_capture()
             return not cancel_ack
@@ -234,7 +234,8 @@ class WakeAcknowledgementTests(unittest.TestCase):
 
     def test_wake_only_speaks_without_creating_empty_chat(self):
         order, events, captures, chats, sessions = self.run_wake(None)
-        self.assertEqual(order, [('ack', '我在，请讲。'), ('mic-open', None), ('ready', None)])
+        self.assertIn(order[0][1], core.proactive_moments.WAKE_LINES)
+        self.assertEqual([item[0] for item in order], ['ack', 'mic-open', 'ready'])
         self.assertEqual((captures, chats, sessions), (1, 0, 0))
 
     def test_command_dispatched_after_ack_and_real_capture_ready(self):

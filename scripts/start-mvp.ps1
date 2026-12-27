@@ -9,6 +9,7 @@ Initialize-AgentRuntime (Join-Path $PSScriptRoot '..')
 . (Join-Path $PSScriptRoot 'tts-lifecycle.ps1')
 $lock = $null
 $launchedAvatar = $null
+$earlyVoice = $false
 try {
     if (-not (Test-Path -LiteralPath $envPath)) { throw "Project .env not found: $envPath" }
     # Configuration errors still belong to the provider, not process liveness.
@@ -41,6 +42,14 @@ try {
     }
     Write-Host "[Anime Agent] Checking local services. Cold Core initialization can take up to ${StartupSeconds}s."
     $lock = Enter-AgentLock -TimeoutSeconds (2 * $StartupSeconds + 90)
+    if (-not $SkipAvatar) {
+        # The three parts load independently. She shows up first and connects
+        # by herself once Core answers; the voice model needs the longest.
+        if (-not (Get-ProjectAvatar)) {
+            $launchedAvatar = & (Join-Path $PSScriptRoot 'run-avatar-runtime.ps1') -LogDirectory $logRoot
+        }
+        $earlyVoice = Start-AgentTtsEarly
+    }
     $health = Ensure-AgentCore -StartupSeconds $StartupSeconds
     Write-Host "[Anime Agent] Core is online on port $corePort."
     if ($SkipAvatar) {
@@ -122,6 +131,11 @@ try {
     if ($launchedAvatar -and -not $launchedAvatar.HasExited) {
         $null = $launchedAvatar.CloseMainWindow()
         if (-not $launchedAvatar.WaitForExit(3000)) { $launchedAvatar.Kill() }
+    }
+    if ($earlyVoice) {
+        # No supervisor owns the voice yet; do not leave it on the GPU.
+        try { if (-not (Get-ProjectAvatar)) { Stop-OwnedTts (Get-TtsState).Processes } }
+        catch { Write-Warning "Voice cleanup could not be verified: $_" }
     }
     if ($lock) {
         try { $null = Stop-AgentCoreAfterAvatarExit } catch { Write-Warning "Cleanup could not be verified: $_" }

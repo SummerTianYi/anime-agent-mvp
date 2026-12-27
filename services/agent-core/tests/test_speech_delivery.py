@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from agent_core.proactive_moments import Moment
 from agent_core.speech import SpeechManager, SpeechUnavailable
 from agent_core import main as core
 
@@ -173,10 +174,12 @@ class SceneSuccessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.policy = MagicMock()
         self.policy.allow.return_value = (True, '')
-        self.policy.decide.return_value = (True, '')
+        self.policy.observe.return_value = Moment('return', 4000.0)
         self.speak = AsyncMock(return_value=False)
         for key, val in {'TTS_ENABLED':True, 'speech_manager':SimpleNamespace(current=None),
-                         'proactive_policy':self.policy,'idle_policy':self.policy,
+                         'proactive_policy':self.policy,'moment_policy':self.policy,
+                         '_proactive_enabled':lambda: True, '_last_chat_at':lambda *_: None,
+                         '_mention_today':AsyncMock(), '_compose_line':AsyncMock(return_value=(None,'unavailable')),
                          '_proactive_pending':set(), '_agent_state':'idle',
                          'memory':MagicMock(), '_speak_reply':self.speak,
                          'hub':SimpleNamespace(role_count=lambda role:1)}.items():
@@ -189,11 +192,12 @@ class SceneSuccessTests(unittest.IsolatedAsyncioTestCase):
         self.policy.mark_spoken.assert_not_called()
         self.assertEqual(core._proactive_pending,set())
 
-    async def test_failed_idle_does_not_consume_cooldown(self):
-        await core._proactive_idle(5000)
+    async def test_failed_remark_does_not_consume_cooldown(self):
+        await core._companion_tick(0)
+        self.speak.assert_awaited_once()
         self.policy.mark_spoken.assert_not_called()
 
-    async def test_greeting_marks_after_playback_idle_not_remarked_after_playback(self):
+    async def test_greeting_and_remark_count_only_after_playback(self):
         async def success(*args, **kw):
             self.policy.mark_spoken.assert_not_called()
             return True
@@ -201,10 +205,8 @@ class SceneSuccessTests(unittest.IsolatedAsyncioTestCase):
         await core._proactive_greeting('avatar-connect')
         self.policy.mark_spoken.assert_called_once()
         self.policy.mark_spoken.reset_mock()
-        await core._proactive_idle(5000)
-        # Idle consumption happens at _broadcast_speak, not after playback;
-        # otherwise activity while speaking would consume the next episode.
-        self.policy.mark_spoken.assert_not_called()
+        await core._companion_tick(0)
+        self.policy.mark_spoken.assert_called_once()
 
     async def test_concurrent_greetings_not_duplicate(self):
         entered, release=asyncio.Event(),asyncio.Event()
@@ -216,12 +218,12 @@ class SceneSuccessTests(unittest.IsolatedAsyncioTestCase):
         task=asyncio.create_task(core._proactive_greeting('avatar-connect'))
         await entered.wait()
         await core._proactive_greeting('avatar-connect')
-        await core._proactive_idle(5000)
+        await core._companion_tick(0)
         release.set()
         await task
         self.speak.assert_awaited_once()
 
-    async def test_idle_does_not_interrupt_active_reasoning(self):
+    async def test_remark_does_not_interrupt_active_reasoning(self):
         core._agent_state='thinking'
-        await core._proactive_idle(5000)
+        await core._companion_tick(0)
         self.speak.assert_not_awaited()

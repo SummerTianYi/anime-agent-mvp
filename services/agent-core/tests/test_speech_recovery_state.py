@@ -23,7 +23,8 @@ class SpeechRecoveryStateTests(unittest.IsolatedAsyncioTestCase):
             await task
             self.assertEqual(states.await_count,1,'cancelled generation overwrote state')
 
-    async def test_idle_greeting_cannot_supersede_pending_user_reply(self):
+    async def test_own_remark_cannot_supersede_pending_user_reply(self):
         with patch.object(core,'speech_manager',SimpleNamespace(current=object())), patch.object(core,'_speak_reply',AsyncMock()) as speak:
-            await core._proactive_idle(9999)
+            await core._companion_tick(9999)
+            await core._companion_tick(0)
             speak.assert_not_awaited()

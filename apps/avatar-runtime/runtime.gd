@@ -48,7 +48,18 @@ const MOTION_LAYER_UPPER_BODY := "upper_body"
 const MOTION_LAYER_LOWER_BODY := "lower_body"
 const WINDOW_SETTINGS_PATH := "user://avatar_window.cfg"
 const DEFAULT_CORE_WS_URL := "ws://127.0.0.1:8765/ws"
-const CORE_RECONNECT_DELAY := 2.0
+const CORE_RECONNECT_DELAY := 0.7
+# A desktop companion shares the GPU with whatever the user is doing. Full rate
+# only while something visible moves; breathing and blinking need far less.
+# project.godot turns vsync off because these limits do the pacing; the desktop
+# compositor already prevents tearing for a transparent window.
+const ACTIVE_FPS := 60
+const IDLE_FPS := 30
+const TOUCH_HEAD := Rect2(222.0, 128.0, 116.0, 106.0)
+const STROKE_WINDOW_MS := 1600
+const STROKE_TURNS := 3
+const STROKE_STEP := 9.0
+const TOUCH_COOLDOWN_MS := 1100
 const SPEAKING_MOUTHS := ["あ", "い", "う", "え", "お"]
 const AUTHORED_MOTION_REGISTRY_PATH := "res://motion_registry.json"
 const AUTHORED_MOTION_ENV := "ANIME_AGENT_USE_AUTHORED_MOTION"
@@ -107,6 +118,11 @@ var left_pressing := false
 var left_dragging := false
 var left_press_position := Vector2.ZERO
 var interaction_ui: Node
+var stroke_anchor := Vector2.INF
+var stroke_direction := 0
+var stroke_turns: Array[int] = []
+var last_touch_ms := -TOUCH_COOLDOWN_MS
+var last_pointer_ms := -10000
 var canvas_mode := CANVAS_MODE_DESKTOP
 var avatar_screen_center := BASE_AVATAR_CENTER
 var ui_overlay_active := false
@@ -241,13 +257,14 @@ func _ready() -> void:
 
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if DisplayServer.get_name() != "headless":
+	# Reading the picture back and writing a PNG delays every launch; only on request.
+	if OS.get_environment("ANIME_AGENT_SAVE_PREVIEW") == "1" and DisplayServer.get_name() != "headless":
 		var viewport_texture := get_viewport().get_texture()
 		var image := viewport_texture.get_image()
 		image.save_png("res://avatar_runtime_preview.png")
 		print("GODOT_AVATAR_PREVIEW_SAVED res://avatar_runtime_preview.png")
 	else:
-		print("GODOT_AVATAR_PREVIEW_SKIPPED dummy display driver")
+		print("GODOT_AVATAR_PREVIEW_SKIPPED")
 
 	if DisplayServer.get_name() == "headless":
 		get_tree().quit()
@@ -263,6 +280,7 @@ func _process(delta: float) -> void:
 		_process_speaking_mouth(delta)
 		return
 	_process_core_bridge(delta)
+	_pace_frames()
 	current_yaw = lerp_angle(current_yaw, target_yaw, 1.0 - exp(-delta * 8.0))
 	current_distance = lerp(current_distance, target_distance, 1.0 - exp(-delta * 8.0))
 	if canvas_mode == CANVAS_MODE_DESKTOP:
@@ -767,14 +785,20 @@ func _handle_core_event(payload: Dictionary) -> void:
 				return
 			request_session_list()
 			request_chat_history(-1)
+			_send_core({"type": "companion.settings.request"})
+		"memory.list.response":
+			if interaction_ui != null and payload.get("memories") is Array:
+				interaction_ui.on_memories(payload.get("memories", []), str(payload.get("problem", "")))
+		"companion.settings":
+			if interaction_ui != null:
+				interaction_ui.on_companion_settings(str(payload.get("proactive", "on")) != "off")
 		"agent.state":
 			_set_agent_state(str(payload.get("state", "idle")))
 		"chat.response":
 			if not foreground and str(payload.get("channel","")) == "companion":
 				return # Saved to its original history. The active turn owns live chat and speech.
 			if interaction_ui != null:
-				var role: String = {"task":"操作回执", "memory":"记忆回执"}.get(str(payload.get("channel", "")), "洛天依")
-				interaction_ui.add_message(role, str(payload.get("text", "")), sid, foreground)
+				interaction_ui.add_message("洛天依", str(payload.get("text", "")), sid, foreground)
 		"session.switched":
 			cancel_voice_recording()
 			if interaction_ui != null:
@@ -831,7 +855,7 @@ func _handle_core_event(payload: Dictionary) -> void:
 				return
 			_set_agent_state("error")
 			if interaction_ui != null:
-				interaction_ui.show_error(str(payload.get("message", "Core 发生错误")))
+				interaction_ui.show_error(str(payload.get("message", "刚才出了点小状况，再试一次吧")))
 
 
 func _set_agent_state(next_state: String) -> void:
@@ -943,7 +967,11 @@ func _input(event: InputEvent) -> void:
 				if left_dragging:
 					call_deferred("_save_window_position")
 				elif left_pressing and interaction_ui != null:
-					interaction_ui.toggle_menu()
+					# Her face answers a tap; anywhere else opens the menu.
+					if not interaction_ui.has_open_panel() and _pointer_zone(mouse_event.position) == "head":
+						touch("poke")
+					else:
+						interaction_ui.toggle_menu()
 				left_pressing = false
 				left_dragging = false
 			get_viewport().set_input_as_handled()
@@ -983,6 +1011,11 @@ func _input(event: InputEvent) -> void:
 			_update_mouse_passthrough(true)
 			get_viewport().set_input_as_handled()
 		return
+
+	if event is InputEventMouseMotion:
+		last_pointer_ms = Time.get_ticks_msec()
+		if not rotation_dragging:
+			_track_stroke(event as InputEventMouseMotion)
 
 	if event is InputEventMouseMotion and rotation_dragging:
 		var motion_event := event as InputEventMouseMotion
@@ -1039,6 +1072,103 @@ func _input(event: InputEvent) -> void:
 				shortcut_handled = false
 		if shortcut_handled:
 			get_viewport().set_input_as_handled()
+
+
+func _pointer_zone(pointer: Vector2) -> String:
+	var scale := BASE_CAMERA_DISTANCE / maxf(current_distance, 0.1)
+	var base := BASE_AVATAR_CENTER + (pointer - avatar_screen_center) / scale
+	return "head" if TOUCH_HEAD.has_point(base) else "body"
+
+
+func _track_stroke(event: InputEventMouseMotion) -> void:
+	## Stroking her head: the pointer goes back and forth over it, no button held.
+	if event.button_mask != 0 or _pointer_zone(event.position) != "head" \
+			or (interaction_ui != null and interaction_ui.has_open_panel()):
+		stroke_anchor = Vector2.INF
+		stroke_direction = 0
+		stroke_turns.clear()
+		return
+	if stroke_anchor == Vector2.INF:
+		stroke_anchor = event.position
+		return
+	var dx := event.position.x - stroke_anchor.x
+	if absf(dx) < STROKE_STEP:
+		return
+	stroke_anchor = event.position
+	var direction := 1 if dx > 0.0 else -1
+	if direction == stroke_direction:
+		return
+	var now := Time.get_ticks_msec()
+	if stroke_direction != 0:
+		stroke_turns.append(now)
+	stroke_direction = direction
+	while not stroke_turns.is_empty() and now - stroke_turns[0] > STROKE_WINDOW_MS:
+		stroke_turns.pop_front()
+	if stroke_turns.size() >= STROKE_TURNS:
+		stroke_turns.clear()
+		touch("head")
+
+
+func touch(zone: String) -> bool:
+	## Her face reacts at once; Core may add a short line when she is free.
+	var now := Time.get_ticks_msec()
+	if farewell_exit.closing or now - last_touch_ms < TOUCH_COOLDOWN_MS:
+		return false
+	last_touch_ms = now
+	if zone == "poke":
+		_show_emotion_preset("surprised", 0.55)
+		if action_name == "idle" and agent_state == "idle" and not voice_recording_active:
+			_start_action("nod", 0.9)
+	else:
+		_show_emotion_preset("shy", 0.8)
+	_update_hud()
+	_send_core({"type": "avatar.interaction", "event": "avatar.touched", "payload": {"zone": zone}})
+	return true
+
+
+func _wants_full_rate() -> bool:
+	if farewell_exit.closing or left_pressing or rotation_dragging or voice_recording_active:
+		return true
+	if agent_state != "idle" or action_name != "idle" or emotion_preset.active():
+		return true
+	if authored_motion_active and authored_motion_name != default_idle_motion:
+		return true
+	if speech_player != null and speech_player.playing:
+		return true
+	if absf(target_yaw - current_yaw) > 0.002 or absf(target_distance - current_distance) > 0.002:
+		return true
+	if interaction_ui != null and interaction_ui.has_open_panel():
+		return true
+	return Time.get_ticks_msec() - last_pointer_ms < 1500
+
+
+func _pace_frames() -> void:
+	var wanted := ACTIVE_FPS if _wants_full_rate() else IDLE_FPS
+	if Engine.max_fps != wanted:
+		Engine.max_fps = wanted
+
+
+func _send_core(message: Dictionary) -> bool:
+	if not _core_connected():
+		return false
+	core_socket.send_text(JSON.stringify(message))
+	return true
+
+
+func request_memories() -> bool:
+	return _send_core({"type": "memory.list.request"})
+
+
+func edit_memory(memory_id: int, text: String) -> bool:
+	return _send_core({"type": "memory.edit", "id": memory_id, "text": text})
+
+
+func forget_memory(memory_id: int) -> bool:
+	return _send_core({"type": "memory.delete", "id": memory_id})
+
+
+func set_proactive(on: bool) -> bool:
+	return _send_core({"type": "companion.settings.set", "proactive": "on" if on else "off"})
 
 
 func capture_hd_portrait() -> Dictionary:
@@ -1107,6 +1237,8 @@ func handle_agent_event(event_type: String, payload: Dictionary = {}) -> void:
 			_set_expression("ウィンク右", 1.0, 1.2)
 			_set_expression("にやり", 0.7, 1.4)
 			expression_name = "右眼单眨"
+		"avatar.shy":
+			_show_emotion_preset("shy", float(payload.get("intensity", 0.8)))
 		"avatar.tears":
 			_show_emotion_preset("tears", float(payload.get("intensity", 0.92)))
 		"avatar.mouth_a":
@@ -1137,7 +1269,7 @@ func send_chat_message(text: String, effort: String = "") -> void:
 		return
 	if core_socket == null or core_socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		if interaction_ui != null:
-			interaction_ui.show_error("Core 尚未连接，消息暂时没有发送。")
+			interaction_ui.show_error("还没连上她，这句先没有发出去。")
 		return
 	var request_id := "avatar-chat-%d" % Time.get_ticks_msec()
 	var chat_payload := {
@@ -1193,7 +1325,7 @@ func request_delete_session(conversation_id: int) -> void:
 	cancel_voice_recording()
 	if not _core_connected():
 		if interaction_ui != null:
-			interaction_ui.show_error("Core 尚未连接，无法删除会话。")
+			interaction_ui.show_error("还没连上她，这段对话先没有删。")
 		return
 	core_socket.send_text(JSON.stringify({
 		"type": "session.delete",
@@ -1208,7 +1340,7 @@ func _core_connected() -> bool:
 func start_voice_recording() -> void:
 	if core_socket == null or core_socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		if interaction_ui != null:
-			interaction_ui.show_error("Core 尚未连接，无法录音。")
+			interaction_ui.show_error("还没连上她，等一下再说话吧。")
 		return
 	voice_capture_id = "voice-%d" % Time.get_ticks_usec()
 	var sid: int = interaction_ui.get_current_conversation_id() if interaction_ui != null else -1
@@ -1915,6 +2047,10 @@ func _configure_avatar_render_surface() -> void:
 		if render_node != null:
 			render_node.reparent(render_world, true)
 	camera.fov = _avatar_composite_fov()
+	# Everything 3D now lives in the small viewport. The desktop-sized canvas
+	# only composites, so it needs no 3D buffers or multisampling of its own.
+	get_viewport().disable_3d = true
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 
 	avatar_render_canvas = CanvasLayer.new()
 	avatar_render_canvas.name = "AvatarCompositeCanvas"

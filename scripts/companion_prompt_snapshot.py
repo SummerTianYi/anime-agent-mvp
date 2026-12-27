@@ -10,27 +10,27 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "services/agent-core"
-EVIDENCE = ROOT / "docs/assessments/companion-v1.2"
+EVIDENCE = ROOT / "docs/assessments/companion-v2"
 sys.path.insert(0, str(CORE))
 from agent_core import harness  # noqa: E402; no Core/database/config import
 
 
 def protected_contracts() -> dict[str, str]:
-    """Everything outside the two authorized persona text regions is frozen."""
+    """Prompt text is reviewed through the snapshots; the code and the honesty,
+    authorization and identity clauses around it are frozen here."""
     source = (CORE / "agent_core/harness.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id in {"ROLE_PROMPT", "RUNTIME_CONTRACT"}
+            isinstance(t, ast.Name) and t.id in {"ROLE_PROMPT", "CORE_CONTRACT", "WORK_CONTRACT"}
             for t in node.targets
         ):
             node.value = ast.Constant(value="<persona-region-checked-separately>")
-    before, expression = harness.RUNTIME_CONTRACT.split("【表达与人物表现】", 1)
-    perception = expression[expression.index("感知声明必须有本轮实际来源："):]
-    stable_identity = harness.ROLE_PROMPT[harness.ROLE_PROMPT.index("你知道自己是由本地程序驱动"):]
+    identity = harness.ROLE_PROMPT[harness.ROLE_PROMPT.index("你知道自己是由本地程序驱动"):
+                                   harness.ROLE_PROMPT.index("【你怎么说话】")]
     parts = {"harness_non_prompt_ast": ast.dump(tree, include_attributes=False),
-             "runtime_before_expression": before, "perception_and_output": perception,
-             "virtual_identity_and_music": stable_identity}
+             "honesty_and_output": harness.CORE_CONTRACT, "working_rules": harness.WORK_CONTRACT,
+             "virtual_identity": identity}
     return {name: hashlib.sha256(value.encode("utf-8")).hexdigest() for name, value in parts.items()}
 
 
@@ -44,7 +44,7 @@ def snapshots() -> dict[str, str]:
     namespace = {"Any": object}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "<static-effort-notes>", "exec"), namespace)
     sections = {"TOOL_GUIDANCE": harness.TOOL_GUIDANCE,
-                "TASK_DECISION_CONTRACT": harness.TASK_DECISION_CONTRACT,
+                "WORK_CONTRACT": harness.WORK_CONTRACT,
                 "SESSION_TITLE_GUIDANCE": harness.SESSION_TITLE_GUIDANCE,
                 "EFFORT_PROMPT_NOTES": namespace["EFFORT_PROMPT_NOTES"]}
     return {"SYSTEM_PROMPT.txt": harness.ACTIVE_PROMPT_OVERRIDE + "\n",
