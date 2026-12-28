@@ -27,12 +27,29 @@ from dataclasses import dataclass, field
 WEAK_PUNCTUATION = "，、：,:…～~"
 PART_MAX_CHARS = 48
 # How a reply's emotion colours the voice; anything else keeps her everyday tone.
-VOICE_MOODS = {"happy": "bright", "surprised": "bright", "sad": "soft", "shy": "soft"}
+# "plain" is that everyday tone by name: an angry question must not sound cheerful.
+VOICE_MOODS = {"happy": "bright", "surprised": "bright", "sad": "soft", "shy": "soft", "angry": "plain"}
+# Below this the words were not all heard; the voice service re-records at the same mark.
+CLEAR_ENOUGH = 0.9
 FIRST_PART_MIN_CHARS = 8
 FIRST_PART_MAX_CHARS = 26
 # …… inside a sentence is a hesitation, not its end.
 _SENTENCE = re.compile(r"[^。！？；!?]*[。！？；!?][。！？；!?…～~]*[”’」』）)]*|[^。！？；!?]+$")
 logger = logging.getLogger(__name__)
+
+
+def asks(text: str) -> bool:
+    return text.rstrip("”’」』）)…～~ ").endswith(("？", "?"))
+
+
+def part_mood(mood: str, text: str) -> str:
+    """A question lifts at its end, unless the reply is a soft or a stern one."""
+    return "asking" if mood in ("", "bright") and asks(text) else mood
+
+
+def take_rank(audio: dict) -> tuple[float, float]:
+    """Orders takes of one line: every word clear first, then the livelier ending."""
+    return min(audio.get("clarity", CLEAR_ENOUGH), CLEAR_ENOUGH), audio.get("liveliness", float("-inf"))
 
 
 def split_reply_into_parts(text: str, max_chars: int = PART_MAX_CHARS) -> list[str]:
@@ -210,6 +227,9 @@ class SpeechClient:
                 "durationMs": int(payload["durationMs"]),
                 "sampleRate": int(payload["sampleRate"]),
             }
+            for name in ("clarity", "liveliness"):
+                if type(payload.get(name)) in (int, float):
+                    audio[name] = float(payload[name])
             timing = payload.get("takeTiming")
             if isinstance(timing, dict) and isinstance(timing.get("takes"), list):
                 fields = ("take", "synthStartMs", "synthEndMs", "checkStartMs", "checkEndMs")
@@ -430,10 +450,10 @@ class SpeechManager:
         self._synthesis_worker = None
         self._wake_next_synthesis()
 
-    async def prepare_farewell(self, text: str) -> dict:
-        return await self._serial_synth(None, -1, text, "")
+    async def prepare_farewell(self, text: str, mood: str = "") -> dict:
+        return await self._serial_synth(None, -1, text, "", mood)
 
-    async def _serial_synth(self, utterance, index, text, preparation_id):
+    async def _serial_synth(self, utterance, index, text, preparation_id, mood=""):
         loop = asyncio.get_running_loop()
         waiter = _SynthesisWaiter(utterance, index, loop.create_future())
         enqueued = time.monotonic_ns()
@@ -452,9 +472,9 @@ class SpeechManager:
                 waiter.turn = loop.create_future()
             self._synthesis_waiters.remove(waiter)
             waited_ms = (time.monotonic_ns() - enqueued) / 1_000_000
-            mood = (utterance.mood,) if utterance is not None and utterance.mood else ()
+            mood = part_mood(utterance.mood, text) if utterance is not None else mood
             worker = loop.run_in_executor(self._synth_executor, copy_context().run,
-                                          self.client.synthesize, text, self.speed, *mood)
+                                          self.client.synthesize, text, self.speed, *((mood,) if mood else ()))
             self._synthesis_worker = worker
             worker.add_done_callback(self._synthesis_returned)
             if utterance is not None:

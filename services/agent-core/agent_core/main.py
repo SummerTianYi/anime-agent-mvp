@@ -50,7 +50,7 @@ from .permissions import ALLOW, ASK, ActionRequest, PermissionEngine, PolicyDeci
 from .proactive import ProactivePolicy
 from .proactive_moments import Moment, MomentPolicy
 from .provider_http import DEADLINE, REQUEST_ID, TRANSPORT_ERRORS, ModelHttpTransport, network_message, read_response, route_for
-from .speech import VOICE_MOODS, SpeechClient, SpeechManager, SpeechUnavailable, speech_settings_from_env
+from .speech import VOICE_MOODS, SpeechClient, SpeechManager, SpeechUnavailable, speech_settings_from_env, take_rank
 from .speech_cache import VoiceLines, pin_farewell, wav_info
 from .storage import MemoryStore, default_data_dir
 from .voice_text import normalize_voice_text
@@ -1302,6 +1302,24 @@ async def _catch_up_notes() -> None:
 # --- lines voiced ahead of time ---
 
 _voicing_lines = False
+LINE_TAKES = 5  # one take in several ends well, and nobody is waiting for these
+
+
+async def _voice_line(line: str) -> dict | None:
+    """The best of several takes. Each is its own request, so a reply never waits
+    for more than one of them. None: she was closed in the meantime."""
+    mood, best = proactive_moments.line_mood(line), None
+    for _ in range(LINE_TAKES):
+        while best is not None and not _free_to_speak():
+            if hub.role_count("avatar") == 0:
+                return None
+            await asyncio.sleep(2)
+        take = await speech_manager.prepare_farewell(line, mood)
+        if best is None or take_rank(take) > take_rank(best):
+            best = take
+        if "clarity" not in take and "liveliness" not in take:
+            break  # this voice service does not rate its takes: nothing to choose by
+    return best
 
 
 async def _prepare_voice_lines() -> None:
@@ -1324,7 +1342,9 @@ async def _prepare_voice_lines() -> None:
                 await asyncio.sleep(2)
                 continue
             try:
-                audio = await speech_manager.prepare_farewell(missing[0])
+                audio = await _voice_line(missing[0])
+                if audio is None:
+                    return
                 await asyncio.to_thread(VOICE_LINES.put, missing[0], audio)
             except (SpeechUnavailable, OSError, ValueError, EOFError):
                 await asyncio.sleep(10)

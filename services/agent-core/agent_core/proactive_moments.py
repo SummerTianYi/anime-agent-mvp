@@ -81,7 +81,7 @@ class MomentPolicy:
 GREETINGS: dict[str, tuple[str, ...]] = {
     "早上": ("早呀，睡得好吗？", "早上好。今天的光好像挺舒服的。", "早，先吃点东西再忙嘛。"),
     "上午": ("来啦，上午好呀。", "嗨，我在呢。"),
-    "中午": ("中午好呀，吃饭了没有？", "来啦。我刚好在想中午吃什么。"),
+    "中午": ("中午好呀，吃过饭了吗？", "来啦。我刚好在想中午吃什么。"),
     "下午": ("下午好呀。", "来啦，下午有点容易犯困呢。"),
     "晚上": ("晚上好呀，今天过得怎么样？", "回来啦，今天辛苦了。", "晚上好，我在这儿呢。"),
     "深夜": ("这么晚还没睡呀。", "夜猫子，来啦。"),
@@ -98,6 +98,14 @@ TOUCH_LINES: dict[str, tuple[str, ...]] = {
     "poke": ("呀！", "怎么啦？", "嗯？在叫我吗？"),
     "poke_many": ("别戳啦，我在听呢。", "再戳我就要戳回去了哦。"),
 }
+
+
+def line_mood(line: str) -> str:
+    """How a ready-made line is voiced. Late at night, while she is thinking, and
+    when she asks for a break, her everyday tone fits better than a cheerful one."""
+    if line in GREETINGS["深夜"] or line in FILLER_LINES or line in LONG_WORK_LINES:
+        return "plain"
+    return "asking" if line.endswith("？") else "lively"
 
 
 def startup_line(now: datetime, gap: timedelta | None, avoid: str = "", rng: random.Random | None = None) -> str:
