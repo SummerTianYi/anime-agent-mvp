@@ -50,7 +50,7 @@ from .permissions import ALLOW, ASK, ActionRequest, PermissionEngine, PolicyDeci
 from .proactive import ProactivePolicy
 from .proactive_moments import Moment, MomentPolicy
 from .provider_http import DEADLINE, REQUEST_ID, TRANSPORT_ERRORS, ModelHttpTransport, network_message, read_response, route_for
-from .speech import SpeechClient, SpeechManager, SpeechUnavailable, speech_settings_from_env
+from .speech import VOICE_MOODS, SpeechClient, SpeechManager, SpeechUnavailable, speech_settings_from_env
 from .speech_cache import VoiceLines, pin_farewell, wav_info
 from .storage import MemoryStore, default_data_dir
 from .voice_text import normalize_voice_text
@@ -1616,7 +1616,8 @@ async def _maybe_speak_think_filler(request_id: str, effort: str) -> None:
     await _speak_reply(line, request_id + "-think", narrating=True, prepared_audio=VOICE_LINES.get(line))
 
 
-async def _speak_reply(text: str, request_id: str, narrating: bool = False, prepared_audio: dict | None = None) -> bool:
+async def _speak_reply(text: str, request_id: str, narrating: bool = False, prepared_audio: dict | None = None,
+                       emotion: str = "") -> bool:
     """Synthesize + broadcast one utterance outside the chat lock, then settle state."""
     if request_id in _superseded_requests:
         return False
@@ -1627,7 +1628,9 @@ async def _speak_reply(text: str, request_id: str, narrating: bool = False, prep
     if request_id in _superseded_requests:
         return False
     try:
-        utterance = await (speech_manager.speak(text, request_id) if prepared_audio is None
+        mood = VOICE_MOODS.get(emotion)
+        utterance = await (speech_manager.speak(text, request_id, **({"mood": mood} if mood else {}))
+                           if prepared_audio is None
                            else speech_manager.speak(text, request_id, prepared_audio=prepared_audio))
     except SpeechUnavailable as exc:
         # Codex: no fake speaking animation after a failed audio request.
@@ -1899,7 +1902,8 @@ async def _present(reply, session_id, request_id, channel, *, speak=True, spoken
             await broadcast_behavior(reply)
             if TTS_ENABLED:
                 _spawn(_speak_reply(spoken_text if spoken_text is not None
-                                    else companion.spoken_version(reply.reply, reply.spoken),request_id))
+                                    else companion.spoken_version(reply.reply, reply.spoken),request_id,
+                                    emotion=reply.emotion))
 
 
 async def _offer_query_mail(task, recipient):
@@ -2354,7 +2358,7 @@ async def _handle_chat_locked(text: str, request_id: str, conversation_id: int |
                 gesture=reply.gesture, request_id=request_id))
             if TTS_ENABLED and hub.role_count("avatar") > 0:
                 await broadcast_behavior(reply)
-                _spawn(_speak_reply(reply.reply, request_id))
+                _spawn(_speak_reply(reply.reply, request_id, emotion=reply.emotion))
             else:
                 await broadcast_state("idle", request_id)
             return
@@ -2627,7 +2631,8 @@ async def _handle_chat_locked(text: str, request_id: str, conversation_id: int |
         )
         if use_tts:
             await broadcast_behavior(agent_reply)
-            _spawn(_speak_reply(companion.spoken_version(agent_reply.reply, agent_reply.spoken), request_id))
+            _spawn(_speak_reply(companion.spoken_version(agent_reply.reply, agent_reply.spoken), request_id,
+                                emotion=agent_reply.emotion))
             return
         await broadcast_state("speaking", request_id)
         await broadcast_behavior(agent_reply)

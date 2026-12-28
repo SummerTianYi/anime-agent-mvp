@@ -43,7 +43,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mid_reply_recovers_only_unplayed_part(self):
         mgr, calls, played, _ = self.manager([True, SpeechUnavailable('down', retryable=True), True])
-        await mgr.speak('第一句。第二句。')
+        await mgr.speak('第一句。\n第二句。')
         self.assertEqual(played, ['第一句。', '第二句。'])
         self.assertEqual(calls, ['第一句。', '第二句。', '第二句。'])
 
@@ -66,7 +66,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_interrupt_between_parts_even_after_playback_ack(self):
         mgr, calls, played, notices = self.manager([True, SpeechUnavailable('down', retryable=True)] +
                                                  [SpeechUnavailable('down', retryable=True)] * 100)
-        task = asyncio.create_task(mgr.speak('第一句。第二句。'))
+        task = asyncio.create_task(mgr.speak('第一句。\n第二句。'))
         async with asyncio.timeout(1):
             while not notices:
                 await asyncio.sleep(.001)
@@ -92,7 +92,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         async def play_without_ack(payload):
             played.append(payload['text'])
         mgr.on_speak = play_without_ack
-        task = asyncio.create_task(mgr.speak('第一句。第二句。'))
+        task = asyncio.create_task(mgr.speak('第一句。\n第二句。'))
         async with asyncio.timeout(1):
             while len(calls)<2:
                 await asyncio.sleep(.001)

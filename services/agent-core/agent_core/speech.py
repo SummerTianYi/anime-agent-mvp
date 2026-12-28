@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -23,51 +24,69 @@ from contextvars import copy_context
 from dataclasses import dataclass, field
 
 
-STRONG_PUNCTUATION = "。！？；…!?" + chr(10)
-WEAK_PUNCTUATION = "，、：,:"
+WEAK_PUNCTUATION = "，、：,:…～~"
 PART_MAX_CHARS = 48
+# How a reply's emotion colours the voice; anything else keeps her everyday tone.
+VOICE_MOODS = {"happy": "bright", "surprised": "bright", "sad": "soft", "shy": "soft"}
+FIRST_PART_MIN_CHARS = 8
+FIRST_PART_MAX_CHARS = 26
+# …… inside a sentence is a hesitation, not its end.
+_SENTENCE = re.compile(r"[^。！？；!?]*[。！？；!?][。！？；!?…～~]*[”’」』）)]*|[^。！？；!?]+$")
 logger = logging.getLogger(__name__)
 
 
 def split_reply_into_parts(text: str, max_chars: int = PART_MAX_CHARS) -> list[str]:
-    """Split a reply into speakable parts, strongest punctuation first.
+    """Split a reply into breaths: what she says in one take.
 
-    Sentence ends (。！？；…) always break; chunks longer than max_chars
-    are repacked at weaker punctuation (，、：) and hard-wrapped as a last
-    resort. Punctuation stays attached so each part keeps its natural cadence.
+    Every take starts its own melody and ends in a short silence, so a reply cut
+    at each full stop sounds like separate announcements. Neighbouring short
+    sentences therefore share a take, up to max_chars. The first take closes as
+    soon as it holds a real sentence, because nothing is heard until it is ready.
+    A new line always starts a new take. Runs such as ？！ or …… stay whole, and
+    marks alone are never sent: the voice would make a noise for them.
     """
-    chunks: list[str] = []
-    buffer = ""
-    for char in text:
-        buffer += char
-        if char in STRONG_PUNCTUATION:
-            chunks.append(buffer)
-            buffer = ""
-    if buffer:
-        chunks.append(buffer)
-
     parts: list[str] = []
-    for chunk in chunks:
-        if len(chunk) <= max_chars:
-            parts.append(chunk)
+    for line in text.split("\n"):
+        current = ""
+        for piece in _sentences(line, max_chars):
+            limit = min(max_chars, FIRST_PART_MAX_CHARS) if not parts else max_chars
+            enough = not parts and len(current) >= FIRST_PART_MIN_CHARS
+            if current and (enough or len(current) + len(piece) > limit):
+                parts.append(current)
+                current = ""
+            current += piece
+        if current:
+            parts.append(current)
+    cleaned = [part.strip() for part in parts]
+    return [part for part in cleaned if any(char.isalnum() for char in part)]
+
+
+def _sentences(line: str, max_chars: int) -> list[str]:
+    """Sentences with their closing marks; longer ones are cut at weaker marks."""
+    pieces: list[str] = []
+    for sentence in _SENTENCE.findall(line):
+        if pieces and not any(char.isalnum() for char in sentence):
+            pieces[-1] += sentence
+            continue
+        if len(sentence) <= max_chars:
+            pieces.append(sentence)
             continue
         current = ""
-        for token in _split_weak(chunk):
+        for token in _split_weak(sentence):
             while len(token) > max_chars:
                 if current:
-                    parts.append(current)
+                    pieces.append(current)
                     current = ""
-                parts.append(token[:max_chars])
+                pieces.append(token[:max_chars])
                 token = token[max_chars:]
             if current and len(current) + len(token) > max_chars:
-                parts.append(current)
+                pieces.append(current)
                 current = token
             else:
                 current += token
         if current:
-            parts.append(current)
-    cleaned = [part.strip() for part in parts]
-    return [part for part in cleaned if part]
+            pieces.append(current)
+    return pieces
 
 
 def _split_weak(chunk: str) -> list[str]:
@@ -158,11 +177,13 @@ class SpeechClient:
     def invalidate_health(self) -> None:
         self._healthy = None
 
-    def synthesize(self, text: str, speed: float = 1.0) -> dict:
+    def synthesize(self, text: str, speed: float = 1.0, mood: str = "") -> dict:
         """Returns {"audioPath", "durationMs", "sampleRate"}; raises SpeechUnavailable."""
+        request = {"text": text, "speed": speed, "includeTakeTiming": True}
+        if mood:
+            request["mood"] = mood
         try:
-            payload = _post_json(f"{self.base_url}/synthesize",
-                                 {"text": text, "speed": speed, "includeTakeTiming": True}, self.synth_timeout)
+            payload = _post_json(f"{self.base_url}/synthesize", request, self.synth_timeout)
         except urllib.error.HTTPError as exc:
             self.invalidate_health()
             # Codex: warming/busy/crashed inference is recoverable; bad input
@@ -208,6 +229,7 @@ class Utterance:
     id: str
     text: str
     request_id: str
+    mood: str = ""
     cancelled: bool = False
     has_audio: bool = False
     completed: bool = False
@@ -299,7 +321,8 @@ class SpeechManager:
             await self._finish(utterance)
         return True
 
-    async def speak(self, text: str, request_id: str = "", *, prepared_audio: dict | None = None) -> Utterance:
+    async def speak(self, text: str, request_id: str = "", *, prepared_audio: dict | None = None,
+                    mood: str = "") -> Utterance:
         """Synthesize and broadcast one utterance; resolves when playback is
         acknowledged complete or interrupted; timeout is a failure, not success.
 
@@ -309,8 +332,11 @@ class SpeechManager:
         synthesis instead of the full reply's. All parts share one
         utteranceId; an interrupt stops both playback and further parts.
         """
-        parts = [text] if prepared_audio is not None else (split_reply_into_parts(text) or [text])
-        utterance = Utterance(id=self.new_utterance_id(), text=text, request_id=request_id)
+        parts = [text] if prepared_audio is not None else split_reply_into_parts(text)
+        utterance = Utterance(id=self.new_utterance_id(), text=text, request_id=request_id, mood=mood)
+        if not parts:  # "……" on its own: a silence, not a sound
+            utterance.completed = True
+            return utterance
         async with self._lock:
             await self._interrupt_current_locked("superseded")
             self._current = utterance
@@ -426,8 +452,9 @@ class SpeechManager:
                 waiter.turn = loop.create_future()
             self._synthesis_waiters.remove(waiter)
             waited_ms = (time.monotonic_ns() - enqueued) / 1_000_000
+            mood = (utterance.mood,) if utterance is not None and utterance.mood else ()
             worker = loop.run_in_executor(self._synth_executor, copy_context().run,
-                                          self.client.synthesize, text, self.speed)
+                                          self.client.synthesize, text, self.speed, *mood)
             self._synthesis_worker = worker
             worker.add_done_callback(self._synthesis_returned)
             if utterance is not None:

@@ -31,7 +31,7 @@ Core 只向 `avatar` 和 `ui` 角色发送状态事件：
 {"type":"agent.state","state":"thinking"}
 ```
 
-当前支持 `idle`、`thinking`、`speaking`、`working`、`error`。Godot 目前只做轻量映射：思考/工作使用轻表情，说话时循环元音口型，空闲恢复自然，错误显示困惑表情。
+当前支持 `idle`、`thinking`、`speaking`、`working`、`error`。Godot 目前只做轻量映射：思考/工作使用轻表情，说话时按声音走口型（见下文“口型与说话时的神态”），空闲恢复自然，错误显示困惑表情。
 
 ## Agent 工具事件
 
@@ -158,9 +158,16 @@ TTS 由独立 sidecar 承载（GPT-SoVITS v2Pro 天依声线，运行于 tianyi-
 {"type":"avatar.speak","utteranceId":"utt-1a2b3c4d5e6f","playbackId":"unique-part-attempt","text":"如果需要我帮忙，就喊我的名字吧。","audioPath":"D:/.../spool/utt_1735689600000.wav","durationMs":4820,"sampleRate":32000,"requestId":"m1","partIndex":0,"partCount":1}
 ```
 
-长回复按句子标点切分、分片流水线合成：Core 每当前一分片确认播放结束才下发下一分片，全部分片共用 `utteranceId`；`partIndex` 从0计数，`partCount` 为总数。每次生成的片段具有独立 `playbackId`。回执丢失时补发同一个ID，Godot保留最近64个结果并重发回执，不重复播放；明确加载失败才重新合成并使用新ID。收到 `avatar.speech.stop` 则停止当前播放和后续分片。
+长回复分片流水线合成：短句连成一口气（每片最多约 48 字，第一片约 26 字以便尽快开口），换行必定另起一片，只有标点的片段不合成。Core 每当前一分片确认播放结束才下发下一分片，全部分片共用 `utteranceId`；`partIndex` 从0计数，`partCount` 为总数。每次生成的片段具有独立 `playbackId`。回执丢失时补发同一个ID，Godot保留最近64个结果并重发回执，不重复播放；明确加载失败才重新合成并使用新ID。收到 `avatar.speech.stop` 则停止当前播放和后续分片。
 
 Codex 2026-10-03：Core/Godot必须配套更新。旧的id-only回执在网络边界不再算作成功；Godot仍可播放旧Core的消息，但混用版本不具备本闭环保证。新场景通过Core `_speak_reply` 的统一入口接入，不能自己发一条 `avatar.speak` 后以估时判断成功。
+
+### 口型与说话时的神态
+
+- 语音服务在每个 `<名称>.wav` 旁写一份 `<名称>.mouth.json`，内容是按时间排列的嘴形（元音、闭唇、停顿）。`avatar.speak` 消息不变，Godot 按 `audioPath` 自己去读。文件缺失、损坏或与文字对不上时，退回按音量张嘴。Core 复制告别语和常用短句时，会连同这份文件一起复制、一起清理。
+- 嘴张多大由实际播放位置的音量决定，嘴形由时间表决定，所以停顿时一定闭嘴。
+- Core 向语音服务 `POST /synthesize` 时可带 `mood`：`bright`（开心、惊喜）或 `soft`（难过、害羞）；平常说话不带。不认识的值按平常处理，旧版语音服务会忽略它。
+- Godot 从 `chat.response` 的情绪和正在念的那句话决定眉眼与嘴角，句子停顿处轻点头或眨眼。正在播放惊讶、生气、流泪等完整表情时不叠加。
 
 ### 退出阶段的语音与动画共同完成（Codex，2026-09-13）
 

@@ -71,6 +71,7 @@ const ModelLookV13 := preload("res://model_look_v13.gd")
 const NATURAL_MOTION_ENV := "ANIME_AGENT_NATURAL_MOTION"
 const NaturalMotion := preload("res://natural_motion.gd")
 const SmilePose := preload("res://smile_pose.gd")
+const SpeechFace := preload("res://speech_face.gd")
 const ModelLookV14 := preload("res://model_look_v14.gd")
 const ModelLookV15 := preload("res://model_look_v15.gd")
 const MODEL_LOOK_TARGETS := {
@@ -166,6 +167,9 @@ var expression_name := "自然"
 var agent_state := "idle"
 var speech_pcm := PackedByteArray()
 var speech_open := 0.0
+var speech_face := SpeechFace.new()
+var speech_lips := {}
+var speech_seconds := 0.0
 
 # E-phase TTS playback state
 var speech_player: AudioStreamPlayer = null
@@ -797,6 +801,9 @@ func _handle_core_event(payload: Dictionary) -> void:
 		"chat.response":
 			if not foreground and str(payload.get("channel","")) == "companion":
 				return # Saved to its original history. The active turn owns live chat and speech.
+			if foreground:
+				speech_face.set_mood(str(payload.get("emotion", "neutral")), float(payload.get("emotion_intensity", 0.35)),
+					str(payload.get("request_id", "")))
 			if interaction_ui != null:
 				interaction_ui.add_message("洛天依", str(payload.get("text", "")), sid, foreground)
 		"session.switched":
@@ -914,16 +921,31 @@ func _clear_mouth_shapes() -> void:
 func _process_speaking_mouth(delta: float) -> void:
 	if face_mesh == null or not expression_ids.has("あ"):
 		return
-	var target := 0.0
+	var loud := 0.0
+	var wanted := {}
 	if speech_player != null and speech_player.playing and not speech_player.stream_paused:
 		var wav := speech_player.stream as AudioStreamWAV
 		var audible := speech_player.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency()
 		if wav != null and audible >= 0 and audible < wav.get_length():
-			target = _mouth_energy(wav, audible)
-	speech_open = move_toward(speech_open,target,delta * (16.0 if target > speech_open else 12.0))
-	# Speech adds one jaw shape after the expression mixer. It never writes the
+			loud = _mouth_energy(wav, audible)
+			speech_seconds = audible
+			if speech_face.advance(audible) and blink_timer < 4.0 - SpeechFace.BLINK_REST and action_name == "idle":
+				_trigger_blink()
+		speech_open = move_toward(speech_open, loud, delta * (22.0 if loud > speech_open else 12.0))
+		wanted = speech_face.lips(speech_seconds, speech_open)
+	else:
+		speech_open = 0.0
+	# Speech adds its shapes after the expression mixer. It never writes the
 	# blink, smile or manual expression targets.
-	face_mesh.set_blend_shape_value(expression_ids["あ"],maxf(expression_values.get("あ",0.0),speech_open))
+	for name in SPEAKING_MOUTHS:
+		if not expression_ids.has(name):
+			continue
+		var before := float(speech_lips.get(name, 0.0))
+		var target := float(wanted.get(name, 0.0))
+		var now := move_toward(before, target, delta * (15.0 if target > before else 11.0))
+		speech_lips[name] = now
+		if now > 0.0 or before > 0.0:
+			face_mesh.set_blend_shape_value(expression_ids[name], maxf(float(expression_values.get(name, 0.0)), now))
 
 
 func _mouth_energy(wav: AudioStreamWAV, seconds: float) -> float:
@@ -948,7 +970,7 @@ func _mouth_energy(wav: AudioStreamWAV, seconds: float) -> float:
 		var bus := AudioServer.get_bus_index(speech_player.bus)
 		if bus >= 0:
 			level = db_to_linear(AudioServer.get_bus_peak_volume_left_db(bus,0))
-	return 0.72*smoothstep(-48.0,-18.0,linear_to_db(maxf(level,0.000001)))
+	return smoothstep(-48.0,-18.0,linear_to_db(maxf(level,0.000001)))
 
 
 func _input(event: InputEvent) -> void:
@@ -1989,6 +2011,8 @@ func _process_expressions(delta: float) -> void:
 	for name in expression_ids.keys():
 		var current := float(expression_values[name])
 		var target := float(smile.get(name, expression_targets[name]))
+		if not emotion_preset.active():
+			target = speech_face.face(name, target, speech_seconds, blink)
 		target = emotion_preset.resolve(name,target,agent_state == "speaking",blink)
 		var rate: float = SmilePose.RATE if name in SmilePose.SHAPES and not emotion_preset.active() else 18.0
 		current = lerpf(current, target, 1.0 - exp(-delta * rate))
@@ -2362,6 +2386,8 @@ func _handle_avatar_speak(payload: Dictionary) -> void:
 	speech_pcm = wav.data if wav.format in [AudioStreamWAV.FORMAT_8_BITS,AudioStreamWAV.FORMAT_16_BITS] else PackedByteArray()
 	speech_player.play()
 	if speech_player.playing:
+		speech_seconds = 0.0
+		speech_face.begin(path, str(payload.get("text", "")), wav.get_length(), str(payload.get("requestId", "")))
 		speech_started_at_ms = roundi(Time.get_unix_time_from_system() * 1000.0)
 		if interaction_ui != null and interaction_ui.has_method("on_speech_part") and not farewell_exit.closing:
 			interaction_ui.on_speech_part(str(payload.get("text", "")), int(payload.get("durationMs", 0)))
@@ -2431,8 +2457,12 @@ func _report_speech_finished(interrupted: bool, error: String = "") -> void:
 		return
 	speech_pcm = PackedByteArray()
 	speech_open = 0.0
-	if face_mesh != null and expression_ids.has("あ"):
-		face_mesh.set_blend_shape_value(expression_ids["あ"],expression_values.get("あ",0.0))
+	speech_face.end()
+	speech_lips.clear()
+	if face_mesh != null:
+		for name in SPEAKING_MOUTHS:
+			if expression_ids.has(name):
+				face_mesh.set_blend_shape_value(expression_ids[name],expression_values.get(name,0.0))
 	var receipt := {"type": "speech.finished" if error.is_empty() else "speech.failed",
 		"startedAtMs": speech_started_at_ms, "endedAtMs": roundi(Time.get_unix_time_from_system() * 1000.0),
 		"utteranceId": current_utterance_id, "interrupted": interrupted,

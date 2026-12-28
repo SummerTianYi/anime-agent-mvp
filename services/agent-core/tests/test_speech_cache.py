@@ -5,7 +5,7 @@ import unittest
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 from types import SimpleNamespace
-from agent_core.speech_cache import pin_farewell, wav_info
+from agent_core.speech_cache import VoiceLines, pin_farewell, wav_info
 from agent_core.speech import SpeechManager
 from agent_core import main as core
 
@@ -24,6 +24,24 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         pinned=pin_farewell(self.root/'cache','再见。',{'audioPath':str(self.source)})
         self.source.unlink()
         self.assertEqual(wav_info(Path(pinned['audioPath']))['durationMs'],100)
+
+    async def test_mouth_timeline_travels_with_its_recording(self):
+        mouth=self.source.with_suffix('.mouth.json')
+        mouth.write_text('{"v":1}',encoding='utf-8')
+        pinned=Path(pin_farewell(self.root/'cache','再见。',{'audioPath':str(self.source)})['audioPath'])
+        self.assertEqual(pinned.with_suffix('.mouth.json').read_text(encoding='utf-8'),'{"v":1}')
+        mouth.unlink() # A later recording without one must not inherit the old lips.
+        pin_farewell(self.root/'cache','再见。',{'audioPath':str(self.source)})
+        self.assertFalse(pinned.with_suffix('.mouth.json').exists())
+
+    async def test_another_voice_drops_lines_and_their_timelines(self):
+        lines=VoiceLines(self.root/'lines')
+        lines.adopt('old')
+        self.source.with_suffix('.mouth.json').write_text('{}',encoding='utf-8')
+        lines.put('好。',{'audioPath':str(self.source)})
+        self.assertEqual(len(list((self.root/'lines').iterdir())),3)
+        lines.adopt('new')
+        self.assertEqual([p.name for p in (self.root/'lines').iterdir()],['manifest.json'])
 
     async def test_bad_new_audio_cannot_overwrite_good_cache(self):
         pinned=pin_farewell(self.root/'cache','再见。',{'audioPath':str(self.source)})

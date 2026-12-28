@@ -24,7 +24,37 @@ def _run(coro):
 
 class SplitterTests(unittest.TestCase):
     def test_strong_punctuation_splits_and_stays_attached(self) -> None:
-        self.assertEqual(split_reply_into_parts("你好。今天天气很好！"), ["你好。", "今天天气很好！"])
+        self.assertEqual(split_reply_into_parts("你好。今天天气很好！", 7), ["你好。", "今天天气很好！"])
+
+    def test_short_neighbours_share_one_breath(self) -> None:
+        self.assertEqual(split_reply_into_parts("你好。今天天气很好！"), ["你好。今天天气很好！"])
+
+    def test_first_breath_closes_early_and_later_ones_fill_up(self) -> None:
+        text = "好呀！那我们出发吧。路上慢一点哦。到了告诉我。今天外面有点冷，记得多穿一件。"
+        self.assertEqual(split_reply_into_parts(text),
+                         ["好呀！那我们出发吧。", "路上慢一点哦。到了告诉我。今天外面有点冷，记得多穿一件。"])
+
+    def test_first_breath_stays_short_even_when_the_second_sentence_is_long(self) -> None:
+        text = "好呀！" + "一" * 30 + "。"
+        self.assertEqual(split_reply_into_parts(text), ["好呀！", "一" * 30 + "。"])
+
+    def test_runs_of_marks_stay_whole(self) -> None:
+        self.assertEqual(split_reply_into_parts("真的吗？！太好了……"), ["真的吗？！太好了……"])
+        self.assertEqual(split_reply_into_parts("他说“快走！”然后就跑远了，谁也没追上。", 12),
+                         ["他说“快走！”", "然后就跑远了，", "谁也没追上。"])
+
+    def test_hesitation_does_not_end_the_sentence(self) -> None:
+        self.assertEqual(split_reply_into_parts("我……我还以为你忘了呢，真的。"), ["我……我还以为你忘了呢，真的。"])
+
+    def test_marks_alone_are_never_voiced(self) -> None:
+        self.assertEqual(split_reply_into_parts("……"), [])
+        self.assertEqual(split_reply_into_parts("？！\n好。\n……"), ["好。"])
+
+    def test_nothing_is_lost_or_reordered(self) -> None:
+        text = "嗯，我在。刚才那句……你是认真的吗？！如果是的话，我会很高兴；如果不是，也没关系～反正今天能和你说这么多话，天依已经很满足啦！3.5度的天，10:30记得出门。"
+        parts = split_reply_into_parts(text)
+        self.assertEqual("".join(parts), text)
+        self.assertTrue(all(len(part) <= 48 for part in parts))
 
     def test_newline_is_a_strong_break(self) -> None:
         self.assertEqual(split_reply_into_parts("第一行\n第二行"), ["第一行", "第二行"])
@@ -51,7 +81,7 @@ class ScriptedStreamClient:
     def is_healthy(self) -> bool:
         return True
 
-    def synthesize(self, text: str, speed: float = 1.0) -> dict:
+    def synthesize(self, text: str, speed: float = 1.0, mood: str = "") -> dict:
         self.calls.append(text)
         if self._fail_on_call is not None and len(self.calls) == self._fail_on_call:
             raise SpeechUnavailable("boom")
@@ -78,7 +108,7 @@ def _make_manager(client: ScriptedStreamClient, auto_finish: bool):
     return holder["mgr"], payloads, stops
 
 
-THREE_PARTS = "第一句。第二句很长很长很长很长很长很长很长很长很长。第三句！"
+THREE_PARTS = "第一句。\n第二句很长很长很长很长很长很长很长很长很长。\n第三句！"
 
 
 class StreamingSpeechTests(unittest.TestCase):
@@ -92,6 +122,26 @@ class StreamingSpeechTests(unittest.TestCase):
         self.assertEqual(payloads[0]["text"], "第一句。")
         self.assertTrue(utt.done.is_set())
         self.assertEqual(len(client.calls), 3)
+
+    def test_mood_reaches_every_part_and_everyday_speech_sends_none(self) -> None:
+        heard: list[tuple] = []
+
+        class MoodClient(ScriptedStreamClient):
+            def synthesize(self, *args) -> dict:
+                heard.append(args[2:])
+                return super().synthesize(*args)
+
+        mgr, _payloads, _stops = _make_manager(MoodClient(), auto_finish=True)
+        _run(mgr.speak(THREE_PARTS, "r1", mood="soft"))
+        _run(mgr.speak("好。", "r2"))
+        self.assertEqual(heard, [("soft",)] * 3 + [()])
+
+    def test_silence_alone_is_complete_without_audio(self) -> None:
+        client = ScriptedStreamClient()
+        mgr, payloads, _stops = _make_manager(client, auto_finish=True)
+        utterance = _run(mgr.speak("……", "r1"))
+        self.assertTrue(utterance.completed)
+        self.assertEqual((client.calls, payloads), ([], []))
 
     def test_interrupt_stops_remaining_parts(self) -> None:
         client = ScriptedStreamClient()

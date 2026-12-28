@@ -83,6 +83,7 @@ var axes := {}
 var eye := Vector2.ZERO
 var eye_target := Vector2.ZERO
 var eye_timer := 1.2
+var speech_head := Vector3.ZERO
 var rng := RandomNumberGenerator.new()
 
 
@@ -340,10 +341,17 @@ func _overlay(delta: float) -> void:
 			_turn("頭", z, -5.5 * gesture + 1.2 * gesture * sin(runtime.action_elapsed * PI * 2.2))
 			_turn("肩.R", z, -6.0 * gesture)
 
+	var talking: bool = runtime.speech_face.talking
+	speech_head = speech_head.lerp(runtime.speech_face.head if talking else Vector3.ZERO, 1.0 - exp(-delta * (14.0 if talking else 5.0)))
+	if speech_head.length_squared() > 0.0001 and not runtime.farewell_exit.closing:
+		_turn("首", x, speech_head.x * 0.4 * life)
+		_turn("頭", x, speech_head.x * 0.6 * life)
+		_turn("頭", z, speech_head.z * life)
+
 	eye_timer -= delta
 	if eye_timer <= 0.0:
 		eye_timer = rng.randf_range(0.7, 3.2)
-		eye_target = Vector2.ZERO if rng.randf() < 0.45 else Vector2(rng.randf_range(-3.0, 3.0), rng.randf_range(-1.4, 1.2))
+		eye_target = Vector2.ZERO if rng.randf() < (0.7 if talking else 0.45) else Vector2(rng.randf_range(-3.0, 3.0), rng.randf_range(-1.4, 1.2))
 	eye = eye.lerp(eye_target, 1.0 - exp(-delta * 28.0))
 	for name in ["目.L", "目.R"]:
 		_turn(name, y, eye.x * life)

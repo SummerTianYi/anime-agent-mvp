@@ -13,6 +13,9 @@ import uuid
 import wave
 
 
+MOUTH_SUFFIX = ".mouth.json"  # written by the voice service next to each WAV
+
+
 def wav_info(path: Path) -> dict:
     try:
         stream = wave.open(str(path), 'rb')
@@ -37,7 +40,13 @@ def pin_farewell(directory: Path, line: str, audio: dict) -> dict:
     try:
         shutil.copyfile(source, staging)
         wav_info(staging)
+        # The mouth timeline belongs to this exact recording; never keep a stale one.
+        mouth, kept = source.with_suffix(MOUTH_SUFFIX), target.with_suffix(MOUTH_SUFFIX)
+        if mouth != kept:
+            kept.unlink(missing_ok=True)
         os.replace(staging, target)
+        if mouth != kept and mouth.is_file() and mouth.stat().st_size <= 262144:
+            shutil.copyfile(mouth, kept)
     finally:
         staging.unlink(missing_ok=True) # Only this call's generated temporary file.
     return wav_info(target)
@@ -79,6 +88,7 @@ class VoiceLines:
             return
         for name in self.lines.values():
             (self.directory / name).unlink(missing_ok=True)
+            (self.directory / name).with_suffix(MOUTH_SUFFIX).unlink(missing_ok=True)
         self.signature, self.lines = signature, {}
         self._save()
 

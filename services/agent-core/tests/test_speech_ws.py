@@ -42,7 +42,7 @@ class FakeSpeechClient:
     def is_healthy(self) -> bool:
         return True
 
-    def synthesize(self, text: str, speed: float = 1.0) -> dict:
+    def synthesize(self, text: str, speed: float = 1.0, mood: str = "") -> dict:
         self.synth_count += 1
         return {"audioPath": "C:/nonexistent/spool.wav", "durationMs": 50, "sampleRate": 32000}
 

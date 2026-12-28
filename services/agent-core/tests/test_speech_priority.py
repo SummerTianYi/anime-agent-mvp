@@ -72,7 +72,7 @@ async def load_failure_trace(manager_type=SpeechManager):
         # No yield between observation and entering the actual manager.
         return await serial(utterance, index, text, preparation_id)
     manager._serial_synth = observed
-    speaking = asyncio.create_task(manager.speak("甲。乙。丙。", "synthetic-retry"))
+    speaking = asyncio.create_task(manager.speak("甲。\n乙。\n丙。", "synthetic-retry"))
     try:
         await asyncio.wait_for(queued_retry.wait(), 2)
         assert entered == ["甲。", "乙。"]
@@ -117,7 +117,7 @@ class PriorityTests(unittest.IsolatedAsyncioTestCase):
         manager = SpeechManager(SimpleNamespace(synthesize=lambda *_: None), play, AsyncMock(),
                                 lookahead=2, on_timing=trace.append)
         with patch.object(loop, "run_in_executor", executor):
-            task = asyncio.create_task(manager.speak("甲。乙。丙。"))
+            task = asyncio.create_task(manager.speak("甲。\n乙。\n丙。"))
             await self.until(lambda: len(results) == 1)
             caches = [asyncio.create_task(manager.prepare_farewell(t)) for t in ("缓存1","缓存2","缓存3")]
             await self.until(lambda: len(manager._synthesis_waiters) == 3)
@@ -238,7 +238,7 @@ class PriorityTests(unittest.IsolatedAsyncioTestCase):
             with patch.multiple(core,speech_manager=manager,TTS_ENABLED=True,hub=hub, memory=MagicMock(),
                                 FAREWELL_AUDIO_CACHE=cache,FAREWELL_LINES=("再见一。","再见二。"),
                                 _farewell_precaching=False), patch.object(core,"default_data_dir",return_value=root):
-                speaking = asyncio.create_task(manager.speak("甲。乙。丙。"))
+                speaking = asyncio.create_task(manager.speak("甲。\n乙。\n丙。"))
                 await asyncio.wait_for(started.wait(), 2)
                 caching = asyncio.create_task(core._precache_farewell_audio())
                 try:

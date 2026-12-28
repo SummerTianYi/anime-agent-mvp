@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from agent_core.speech import (
@@ -75,6 +76,15 @@ class SpeechClientHttpTests(unittest.TestCase):
         with self.assertRaises(SpeechUnavailable):
             client.synthesize("你好")
         self.assertFalse(client.is_healthy())
+
+    def test_mood_is_sent_only_when_there_is_one(self) -> None:
+        reply = {"ok": True, "audioPath": "a.wav", "durationMs": 10, "sampleRate": 32000}
+        with patch("agent_core.speech._post_json", return_value=reply) as post:
+            client = SpeechClient("http://127.0.0.1:1")
+            client.synthesize("你好")
+            client.synthesize("你好", 1.0, "bright")
+        self.assertNotIn("mood", post.call_args_list[0].args[1])
+        self.assertEqual(post.call_args_list[1].args[1]["mood"], "bright")
 
 
 class _FakeClient:

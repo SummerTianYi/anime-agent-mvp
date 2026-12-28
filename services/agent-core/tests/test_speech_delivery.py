@@ -49,7 +49,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_unplayed_failure_resynthesizes_only_that_part(self):
         async def play(p):
             await self.ack(p, error='audio-load-failed' if len(self.payloads) == 1 else '')
-        result = await self.manager(play).speak('第一句。第二句。')
+        result = await self.manager(play).speak('第一句。\n第二句。')
         self.assertTrue(result.completed)
         self.assertEqual(self.calls.count('第一句。'), 2)
         self.assertEqual(self.calls.count('第二句。'), 1)
@@ -62,7 +62,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await self.ack(self.payloads[0]))
                 self.assertFalse(self.mgr.current.done.is_set())
             await self.ack(p)
-        result = await self.manager(play).speak('第一句。第二句。')
+        result = await self.manager(play).speak('第一句。\n第二句。')
         self.assertTrue(result.completed)
 
     async def test_interrupted_receipt_is_not_success(self):
@@ -122,7 +122,7 @@ class LookaheadTests(unittest.IsolatedAsyncioTestCase):
         async def stop(*args):
             stops.append(args)
         manager = SpeechManager(SimpleNamespace(synthesize=synth), play, stop, lookahead=2)
-        old = asyncio.create_task(manager.speak("第一。第二。第三。第四。"))
+        old = asyncio.create_task(manager.speak("第一。\n第二。\n第三。\n第四。"))
         try:
             self.assertTrue(await asyncio.to_thread(started.wait, 2))
             new = asyncio.create_task(manager.speak("新。"))
@@ -152,7 +152,7 @@ class LookaheadTests(unittest.IsolatedAsyncioTestCase):
             await manager.notify_finished(p["utteranceId"], p["playbackId"])
         manager = SpeechManager(SimpleNamespace(synthesize=synth), play, AsyncMock(),
                                 lookahead=999, on_timing=trace.append)
-        t = asyncio.create_task(manager.speak("一。二。三。四。", "synthetic"))
+        t = asyncio.create_task(manager.speak("一。\n二。\n三。\n四。", "synthetic"))
         await asyncio.wait_for(first.wait(), 1)
         for _ in range(100):
             if len(prepared) == 3:
