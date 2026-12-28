@@ -16,7 +16,7 @@ class MemoryCorrectionTests(unittest.IsolatedAsyncioTestCase):
         for name, value in (("_task_state", {}), ("_result_pages", {}),
                             ("_pending_writes", {}), ("_shown_confirmations", {}),
                             ("_spawn", lambda c: c.close()),
-                            ("mcp_host", SimpleNamespace(tool_entries=lambda: []))):
+                            ("mcp_host", SimpleNamespace(tool_entries=lambda: [], asleep=lambda names: set()))):
             p = patch.object(core, name, value)
             p.start()
             self.addCleanup(p.stop)

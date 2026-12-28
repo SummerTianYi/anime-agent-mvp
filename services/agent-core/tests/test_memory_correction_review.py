@@ -29,7 +29,7 @@ class IndependentMemoryCorrectionTests(unittest.IsolatedAsyncioTestCase):
             ("_task_state", {}), ("_result_pages", {}),
             ("_pending_writes", {}), ("_shown_confirmations", {}),
             ("_spawn", lambda coroutine: coroutine.close()),
-            ("mcp_host", SimpleNamespace(tool_entries=lambda: [])),
+            ("mcp_host", SimpleNamespace(tool_entries=lambda: [], asleep=lambda names: set())),
         ):
             guard = patch.object(core, name, value)
             guard.start()

@@ -2465,6 +2465,7 @@ async def _handle_chat_locked(text: str, request_id: str, conversation_id: int |
         opened |= {row["tool"].split("__")[1] for row in pending if row["tool"].startswith("mcp__")}
         if status_query is None:
             task["toolboxes"] = sorted(opened)
+        _wake_services(opened)
         for name in service_tools:
             if name in opened:
                 effective_tools_schema.extend(service_tools[name])
@@ -2496,6 +2497,7 @@ async def _handle_chat_locked(text: str, request_id: str, conversation_id: int |
             if wanted not in opened:
                 opened.add(wanted)
                 task["toolboxes"] = sorted(opened)
+                _wake_services({wanted})
                 # The loop re-reads this very list on its next round.
                 effective_tools_schema.extend(service_tools[wanted])
                 schemas.update({t["function"]["name"]: t["function"]["parameters"] for t in service_tools[wanted]})
@@ -2815,11 +2817,19 @@ async def handle_wake_word(buffered_audio) -> None:
 _mcp_starting: asyncio.Task | None = None
 
 
+def _wake_services(names) -> None:
+    """She is about to need these: start them while she is still thinking."""
+    asleep = mcp_host.asleep(names)
+    if asleep:
+        _spawn(mcp_host.wake(asleep))
+
+
 async def _bring_up_mcp() -> None:
     try:
         await mcp_host.start_from_env()
         if mcp_host.servers:
             memory.add_event("mcp.started", {"status": mcp_host.status()})
+            await mcp_host.rest_all()
     except Exception as exc:  # noqa: BLE001
         memory.add_event("mcp.start.error", {"message": str(exc)[:200]})
 

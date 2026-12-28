@@ -71,6 +71,8 @@ class McpServer:
     tools: list[dict] = field(default_factory=list)
     started: bool = False
     error: str = ""
+    resting: bool = False
+    used: bool = False
     _call_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def _roundtrip(self, payload: dict, timeout: float = 15.0) -> dict:
@@ -132,8 +134,42 @@ class McpServer:
         self.tools = listing.get("result", {}).get("tools", [])
         self.started = True
 
+    async def rest(self) -> None:
+        """Leave the tool list standing and let the process go until it is needed."""
+        async with self._call_lock:
+            if not self.started or self.resting or self.used or self.process is None:
+                return
+            self.resting = True
+            self.process.stdin.close()
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                await self.stop()
+
+    async def wake(self) -> None:
+        async with self._call_lock:
+            await self._wake_locked()
+
+    async def _wake_locked(self) -> None:
+        if not self.resting:
+            return
+        known = self.tools
+        try:
+            await self.start()
+        except BaseException:
+            self.tools = known
+            await self.stop()
+            raise
+        self.tools = self.tools or known
+        self.resting = False
+
     async def call(self, tool: str, arguments: dict) -> dict:
         async with self._call_lock:
+            try:
+                await self._wake_locked()
+            except Exception as exc:  # noqa: BLE001 - nothing was sent; the next call tries again
+                return {"ok": False, "error": f"MCP server 未能启动，尚未发送请求：{str(exc)[:200]}"}
+            self.used = True
             return await self._call_locked(tool, arguments)
 
     async def _call_locked(self, tool: str, arguments: dict) -> dict:
@@ -205,6 +241,18 @@ class McpHost:
 
         # Independent processes: waiting for each in turn only adds up.
         await asyncio.gather(*(bring_up(server) for server in list(self.servers.values())))
+
+    async def rest_all(self) -> None:
+        """Most sessions never call a service, yet each keeps several processes."""
+        await asyncio.gather(*(server.rest() for server in self.servers.values()), return_exceptions=True)
+
+    def asleep(self, names) -> set[str]:
+        return {name for name in names if name in self.servers and self.servers[name].resting}
+
+    async def wake(self, names) -> None:
+        """Get services ready ahead of a likely call; a failure shows at the call."""
+        await asyncio.gather(*(self.servers[name].wake() for name in names if name in self.servers),
+                             return_exceptions=True)
 
     def tool_entries(self) -> list[tuple[str, str, dict]]:
         """(qualified_name, description, inputSchema) across all servers."""

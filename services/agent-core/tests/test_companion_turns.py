@@ -34,7 +34,7 @@ class CompanionTurnTests(fixture.IndependentReviewTests):
 
     def services(self, *names):
         entries = [(f"mcp__{n}__do", n, {"type": "object", "properties": {}}) for n in names]
-        self.core.mcp_host = SimpleNamespace(tool_entries=lambda: entries, status=lambda: {})
+        self.core.mcp_host = SimpleNamespace(tool_entries=lambda: entries, status=lambda: {}, asleep=lambda names: set())
 
     async def test_what_the_user_says_becomes_a_lasting_memory(self):
         self.script({"content": answer("面试加油！", memory_candidate="用户2027年1月6日有面试")})
